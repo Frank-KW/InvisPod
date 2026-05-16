@@ -8,3 +8,7 @@ dist/
 # Tauri
 src-tauri/target/
 src-tauri/.cargo/
+
+# Local Rust toolchain/cache
+.rustup/
+.cargo/
