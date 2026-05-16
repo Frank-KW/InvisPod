@@ -12,3 +12,7 @@ src-tauri/.cargo/
 # Local Rust toolchain/cache
 .rustup/
 .cargo/
+
+resources/
+
+.claude/worktrees/

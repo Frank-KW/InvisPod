@@ -1,11 +1,20 @@
 <script lang="ts">
-  import { onMount, tick } from "svelte";
+  import { onMount, onDestroy, tick } from "svelte";
+  import { invoke } from "@tauri-apps/api/core";
+  import { zxcvbn, zxcvbnOptions } from "@zxcvbn-ts/core";
+  import * as zxcvbnCommonPackage from "@zxcvbn-ts/language-common";
+
+  zxcvbnOptions.setOptions({
+    dictionary: { ...(zxcvbnCommonPackage.dictionary ?? {}) },
+    graphs: zxcvbnCommonPackage.adjacencyGraphs
+  });
 
   type Status = "ok" | "watch" | "alert";
   type Section = "main" | "passwords" | "groups" | "settings";
   type SortKey = "created-desc" | "created-asc" | "updated-desc" | "name-asc" | "strength-desc" | "category-asc";
   type GroupMode = "flat" | "grouped";
   type GeneratorMode = "with-symbols" | "letters-numbers";
+  type VaultStatus = "loading" | "needs-create" | "locked" | "unlocked";
 
   type VaultGroup = {
     id: string;
@@ -34,19 +43,12 @@
     revealSelectedPasswordsByDefault: boolean;
     showStrengthFeedback: boolean;
     backupFilePrefix: string;
+    autoLockMinutes: number;
   };
 
-  type VaultBackup = {
-    version: number;
-    exportedAt: string;
-    settings: AppSettings;
-    groups: VaultGroup[];
-    items: VaultItem[];
-  };
-
-  const STORAGE_KEY_VAULT = "keeper.vault.v1";
   const STORAGE_KEY_SETTINGS = "keeper.settings.v1";
   const STORAGE_KEY_SIDEBAR = "keeper.sidebar.collapsed";
+  const VAULT_PAYLOAD_VERSION = 2;
   const symbols = "!@#$%^&*-_=+?";
 
   const initialGroups: VaultGroup[] = [
@@ -66,75 +68,27 @@
 
   const initialItems: VaultItem[] = [
     {
-      id: "email-personal",
-      name: "Personal Email",
-      username: "hello@keeper.app",
-      password: "Aurora-Cloud-279",
-      category: "Core",
+      id: "demo-email",
+      name: "Example Email",
+      username: "user@example.com",
+      password: "change-me-please",
+      category: "Demo",
       groupId: "group-email",
       createdAt: "2026-02-01T08:40:00.000Z",
       updatedAt: "2026-02-01T08:40:00.000Z",
-      strength: 86,
-      status: "ok"
+      strength: 0,
+      status: "alert"
     },
     {
-      id: "email-work",
-      name: "Work Email",
-      username: "frank@keeper.app",
-      password: "Signal-Harbor-991",
-      category: "Core",
-      groupId: "group-email",
-      createdAt: "2026-01-25T13:15:00.000Z",
-      updatedAt: "2026-01-25T13:15:00.000Z",
-      strength: 82,
-      status: "ok"
-    },
-    {
-      id: "github",
-      name: "GitHub",
-      username: "frankwong",
-      password: "Ridge-Quill-44!",
-      category: "Development",
+      id: "demo-app",
+      name: "Example App",
+      username: "demo",
+      password: "replace-this-demo-value",
+      category: "Demo",
       groupId: null,
       createdAt: "2026-01-19T11:05:00.000Z",
       updatedAt: "2026-01-19T11:05:00.000Z",
-      strength: 74,
-      status: "watch"
-    },
-    {
-      id: "bank",
-      name: "Union Bank",
-      username: "fwong",
-      password: "Riverstone-7781",
-      category: "Finance",
-      groupId: null,
-      createdAt: "2025-12-28T07:30:00.000Z",
-      updatedAt: "2025-12-28T07:30:00.000Z",
-      strength: 92,
-      status: "ok"
-    },
-    {
-      id: "office-wifi",
-      name: "Office WiFi",
-      username: "office-guest",
-      password: "Open-Maple-2024",
-      category: "Access",
-      groupId: "group-office",
-      createdAt: "2025-12-02T09:00:00.000Z",
-      updatedAt: "2025-12-02T09:00:00.000Z",
-      strength: 62,
-      status: "watch"
-    },
-    {
-      id: "office-safe",
-      name: "Office Safe",
-      username: "N/A",
-      password: "Glass-Canvas-09",
-      category: "Security",
-      groupId: "group-office",
-      createdAt: "2025-11-14T16:45:00.000Z",
-      updatedAt: "2025-11-14T16:45:00.000Z",
-      strength: 61,
+      strength: 0,
       status: "alert"
     }
   ];
@@ -145,14 +99,23 @@
     confirmBeforeDelete: true,
     revealSelectedPasswordsByDefault: false,
     showStrengthFeedback: true,
-    backupFilePrefix: "keeper-backup"
+    backupFilePrefix: "keeper-backup",
+    autoLockMinutes: 5
   };
 
   const cloneGroups = () => initialGroups.map((group) => ({ ...group }));
   const cloneItems = () => initialItems.map((item) => ({ ...item }));
   const cloneSettings = () => ({ ...initialSettings });
 
-  const createId = (prefix: string) => `${prefix}-${Math.random().toString(36).slice(2, 8)}`;
+  const createId = (prefix: string) => {
+    const bytes = new Uint8Array(9);
+    crypto.getRandomValues(bytes);
+    let suffix = "";
+    for (const byte of bytes) {
+      suffix += byte.toString(36).padStart(2, "0");
+    }
+    return `${prefix}-${suffix.slice(0, 12)}`;
+  };
 
   const formatDate = (value: string) =>
     new Date(value).toLocaleDateString("en-US", {
@@ -173,27 +136,24 @@
   const mask = (value: string) => "*".repeat(Math.max(value.length, 8));
 
   const strengthFromPassword = (value: string) => {
-    const lengthScore = Math.min(56, value.length * 4);
-    const varietyScore =
-      (/[a-z]/.test(value) ? 11 : 0) +
-      (/[A-Z]/.test(value) ? 11 : 0) +
-      (/[0-9]/.test(value) ? 11 : 0) +
-      (/[^A-Za-z0-9]/.test(value) ? 12 : 0);
-
-    return Math.min(99, lengthScore + varietyScore + 8);
+    if (!value) return 0;
+    const result = zxcvbn(value);
+    const buckets = [11, 33, 55, 77, 99];
+    return buckets[Math.max(0, Math.min(4, result.score))];
   };
 
   const statusFromStrength = (strength: number): Status => {
-    if (strength >= 82) return "ok";
-    if (strength >= 64) return "watch";
+    if (strength >= 77) return "ok";
+    if (strength >= 55) return "watch";
     return "alert";
   };
 
   const strengthLabel = (strength: number) => {
-    if (strength >= 88) return "Excellent";
-    if (strength >= 76) return "Strong";
-    if (strength >= 64) return "Fair";
-    return "Weak";
+    if (strength >= 99) return "Excellent";
+    if (strength >= 77) return "Strong";
+    if (strength >= 55) return "Fair";
+    if (strength >= 33) return "Weak";
+    return "Very weak";
   };
 
   const randomNumber = (max: number) => {
@@ -267,7 +227,11 @@
       backupFilePrefix:
         typeof candidate.backupFilePrefix === "string" && candidate.backupFilePrefix.trim()
           ? candidate.backupFilePrefix.trim()
-          : initialSettings.backupFilePrefix
+          : initialSettings.backupFilePrefix,
+      autoLockMinutes:
+        typeof candidate.autoLockMinutes === "number" && candidate.autoLockMinutes >= 0
+          ? Math.min(120, Math.floor(candidate.autoLockMinutes))
+          : initialSettings.autoLockMinutes
     };
   };
 
@@ -310,6 +274,25 @@
   let editingGroupDescription = "";
   let pendingPasswordDeleteId: string | null = null;
   let pendingGroupDeleteId: string | null = null;
+
+  let vaultStatus: VaultStatus = "loading";
+  let lockPassword = "";
+  let lockConfirmPassword = "";
+  let lockError = "";
+  let lockBusy = false;
+  let createMode = false;
+  let restoreFileName = "";
+  let restoreFileContent = "";
+  let restorePassword = "";
+  let restoreError = "";
+  let restoreBusy = false;
+  let saveTimer: ReturnType<typeof setTimeout> | null = null;
+  let idleTimer: ReturnType<typeof setTimeout> | null = null;
+  let activityHandler: ((event: Event) => void) | null = null;
+  let lastActivityAt = 0;
+
+  const ACTIVITY_THROTTLE_MS = 1000;
+  const SAVE_DEBOUNCE_MS = 250;
 
   const getGroup = (groupId: string | null) => groups.find((group) => group.id === groupId) ?? null;
 
@@ -633,19 +616,241 @@
     }, 2200);
   };
 
+  const serializeVaultPayload = () =>
+    JSON.stringify({ version: VAULT_PAYLOAD_VERSION, groups, items });
+
+  const applyVaultPayload = (json: string) => {
+    try {
+      const parsed = JSON.parse(json) as { groups?: unknown; items?: unknown };
+      groups = Array.isArray(parsed.groups) ? parsed.groups.filter(isValidVaultGroup) : cloneGroups();
+      items = Array.isArray(parsed.items) ? parsed.items.filter(isValidVaultItem) : cloneItems();
+    } catch {
+      groups = cloneGroups();
+      items = cloneItems();
+    }
+  };
+
+  const resetEphemeralVaultUiState = () => {
+    activeItemId = "";
+    revealPassword = false;
+    managementSearch = "";
+    mainSearchInput = "";
+    mainSearchQuery = "";
+    hasMainSearch = false;
+    resetEditor();
+    cancelGroupRename();
+    pendingPasswordDeleteId = null;
+    pendingGroupDeleteId = null;
+    copyFeedback = "";
+    backupFeedback = "";
+  };
+
+  const stopIdleTimer = () => {
+    if (idleTimer !== null) {
+      clearTimeout(idleTimer);
+      idleTimer = null;
+    }
+  };
+
+  const scheduleIdleTimer = () => {
+    stopIdleTimer();
+    const minutes = Math.max(0, Math.floor(settings.autoLockMinutes ?? 0));
+    if (minutes <= 0 || vaultStatus !== "unlocked") return;
+    idleTimer = setTimeout(() => {
+      void lockNow("Vault locked after inactivity.");
+    }, minutes * 60_000);
+  };
+
+  const noteActivity = () => {
+    if (vaultStatus !== "unlocked") return;
+    const now = Date.now();
+    if (now - lastActivityAt < ACTIVITY_THROTTLE_MS) return;
+    lastActivityAt = now;
+    scheduleIdleTimer();
+  };
+
+  const startIdleTimer = () => {
+    if (activityHandler) return;
+    activityHandler = () => noteActivity();
+    window.addEventListener("mousemove", activityHandler, { passive: true });
+    window.addEventListener("mousedown", activityHandler, { passive: true });
+    window.addEventListener("keydown", activityHandler, { passive: true });
+    window.addEventListener("touchstart", activityHandler, { passive: true });
+    scheduleIdleTimer();
+  };
+
+  const detachIdleTimer = () => {
+    stopIdleTimer();
+    if (activityHandler) {
+      window.removeEventListener("mousemove", activityHandler);
+      window.removeEventListener("mousedown", activityHandler);
+      window.removeEventListener("keydown", activityHandler);
+      window.removeEventListener("touchstart", activityHandler);
+      activityHandler = null;
+    }
+  };
+
+  const flushPendingSave = async () => {
+    if (saveTimer === null) return;
+    clearTimeout(saveTimer);
+    saveTimer = null;
+    try {
+      await invoke("save_vault", { payload: serializeVaultPayload() });
+    } catch (error) {
+      console.error("Vault save failed", error);
+    }
+  };
+
+  const scheduleVaultSave = () => {
+    if (vaultStatus !== "unlocked") return;
+    if (saveTimer !== null) clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => {
+      saveTimer = null;
+      invoke("save_vault", { payload: serializeVaultPayload() }).catch((error) => {
+        console.error("Vault save failed", error);
+      });
+    }, SAVE_DEBOUNCE_MS);
+  };
+
+  const lockNow = async (message = "") => {
+    detachIdleTimer();
+    await flushPendingSave();
+    try {
+      await invoke("lock_vault");
+    } catch (error) {
+      console.error("lock_vault failed", error);
+    }
+    resetEphemeralVaultUiState();
+    groups = [];
+    items = [];
+    hasHydrated = false;
+    lockPassword = "";
+    lockConfirmPassword = "";
+    lockError = message;
+    createMode = false;
+    vaultStatus = "locked";
+  };
+
+  const handleUnlockSubmit = async () => {
+    if (lockBusy) return;
+    if (createMode) {
+      if (lockPassword.length < 8) {
+        lockError = "Master password must be at least 8 characters.";
+        return;
+      }
+      if (lockPassword !== lockConfirmPassword) {
+        lockError = "Passwords do not match.";
+        return;
+      }
+      lockBusy = true;
+      lockError = "";
+      try {
+        const initialPayload = JSON.stringify({
+          version: VAULT_PAYLOAD_VERSION,
+          groups: cloneGroups(),
+          items: cloneItems()
+        });
+        await invoke("create_vault", {
+          masterPassword: lockPassword,
+          initialPayload
+        });
+        const json = await invoke<string>("unlock_vault", { masterPassword: lockPassword });
+        applyVaultPayload(json);
+        finishUnlock();
+      } catch (error) {
+        lockError = typeof error === "string" ? error : "Could not create vault.";
+      } finally {
+        lockBusy = false;
+      }
+    } else {
+      if (!lockPassword) {
+        lockError = "Enter your master password.";
+        return;
+      }
+      lockBusy = true;
+      lockError = "";
+      try {
+        const json = await invoke<string>("unlock_vault", { masterPassword: lockPassword });
+        applyVaultPayload(json);
+        finishUnlock();
+      } catch (error) {
+        lockError = typeof error === "string" ? error : "Could not unlock vault.";
+      } finally {
+        lockBusy = false;
+      }
+    }
+  };
+
+  const finishUnlock = () => {
+    lockPassword = "";
+    lockConfirmPassword = "";
+    lockError = "";
+    vaultStatus = "unlocked";
+    activeItemId = "";
+    revealPassword = settings.revealSelectedPasswordsByDefault;
+    generatorLength = settings.defaultGeneratorLength;
+    generatedPassword = generatePasswordValue(generatorLength, generatorMode === "with-symbols");
+    hasHydrated = true;
+    lastActivityAt = Date.now();
+    startIdleTimer();
+  };
+
+  const handleManualLock = () => {
+    void lockNow("");
+  };
+
+  const beginRestore = async (event: Event) => {
+    const input = event.currentTarget as HTMLInputElement;
+    const file = input.files?.[0];
+    input.value = "";
+    if (!file) return;
+    try {
+      restoreFileContent = await file.text();
+      restoreFileName = file.name;
+      restoreError = "";
+    } catch {
+      restoreFileContent = "";
+      restoreFileName = "";
+      restoreError = "Could not read the selected file.";
+    }
+  };
+
+  const cancelRestore = () => {
+    restoreFileContent = "";
+    restoreFileName = "";
+    restorePassword = "";
+    restoreError = "";
+  };
+
+  const handleRestoreSubmit = async () => {
+    if (!restoreFileContent || !restorePassword || restoreBusy) return;
+    restoreBusy = true;
+    restoreError = "";
+    try {
+      const json = await invoke<string>("restore_backup", {
+        masterPassword: restorePassword,
+        backupJson: restoreFileContent
+      });
+      applyVaultPayload(json);
+      restoreFileContent = "";
+      restoreFileName = "";
+      restorePassword = "";
+      finishUnlock();
+    } catch (error) {
+      restoreError = typeof error === "string" ? error : "Restore failed.";
+    } finally {
+      restoreBusy = false;
+    }
+  };
+
   const copyText = async (value: string, kind: "generator" | "copy") => {
     try {
-      if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(value);
-      } else {
-        const input = document.createElement("textarea");
-        input.value = value;
-        document.body.appendChild(input);
-        input.select();
-        document.execCommand("copy");
-        document.body.removeChild(input);
+      if (!navigator.clipboard?.writeText) {
+        throw new Error("Clipboard API unavailable.");
       }
+      await navigator.clipboard.writeText(value);
       setFeedback(kind, "Copied to clipboard.");
+      noteActivity();
     } catch {
       setFeedback(kind, "Clipboard access was blocked.");
     }
@@ -666,114 +871,116 @@
     setFeedback("generator", "Moved generated password into the editor.");
   };
 
-  const exportBackup = () => {
-    const payload: VaultBackup = {
-      version: 1,
-      exportedAt: new Date().toISOString(),
-      settings,
-      groups,
-      items
-    };
+  const exportBackup = async () => {
+    if (vaultStatus !== "unlocked") return;
+    try {
+      await flushPendingSave();
+      const payload = JSON.stringify({
+        version: VAULT_PAYLOAD_VERSION,
+        exportedAt: new Date().toISOString(),
+        groups,
+        items
+      });
+      const encrypted = await invoke<string>("export_backup", { payload });
+      const blob = new Blob([encrypted], { type: "application/octet-stream" });
+      const link = document.createElement("a");
+      const stamp = new Date().toISOString().slice(0, 10);
+      const safePrefix = settings.backupFilePrefix.trim() || "keeper-backup";
+      const objectUrl = URL.createObjectURL(blob);
 
-    const json = JSON.stringify(payload, null, 2);
-    const blob = new Blob([json], { type: "application/json" });
-    const link = document.createElement("a");
-    const stamp = new Date().toISOString().slice(0, 10);
-    const safePrefix = settings.backupFilePrefix.trim() || "keeper-backup";
-    const objectUrl = URL.createObjectURL(blob);
+      link.href = objectUrl;
+      link.download = `${safePrefix}-${stamp}.kpbak`;
+      link.click();
+      URL.revokeObjectURL(objectUrl);
 
-    link.href = objectUrl;
-    link.download = `${safePrefix}-${stamp}.json`;
-    link.click();
-    URL.revokeObjectURL(objectUrl);
-
-    setFeedback("backup", "Backup exported as readable JSON.");
+      setFeedback("backup", "Encrypted backup exported (.kpbak).");
+    } catch (error) {
+      setFeedback("backup", typeof error === "string" ? error : "Backup export failed.");
+    }
   };
 
   const resetAllData = () => {
-    if (!window.confirm("Reset Keeper to the starter demo data? This replaces your current local data.")) return;
+    if (!window.confirm("Reset Keeper to the starter demo data? This replaces your current vault contents.")) return;
 
     groups = cloneGroups();
     items = cloneItems();
     settings = cloneSettings();
     generatorLength = settings.defaultGeneratorLength;
     generatedPassword = generatePasswordValue(generatorLength, generatorMode === "with-symbols");
-    activeItemId = "";
-    revealPassword = settings.revealSelectedPasswordsByDefault;
+    resetEphemeralVaultUiState();
     sortKey = "created-desc";
     groupMode = "flat";
-    managementSearch = "";
-    mainSearchInput = "";
-    mainSearchQuery = "";
-    hasMainSearch = false;
-    resetEditor();
-    cancelGroupRename();
     setFeedback("backup", "Restored starter data.");
   };
 
-  onMount(() => {
-    const handleResize = () => updatePasswordTableOverflowHint();
+  let resizeHandler: (() => void) | null = null;
+
+  onMount(async () => {
+    resizeHandler = () => updatePasswordTableOverflowHint();
+    window.addEventListener("resize", resizeHandler);
 
     try {
-      const vaultRaw = localStorage.getItem(STORAGE_KEY_VAULT);
       const settingsRaw = localStorage.getItem(STORAGE_KEY_SETTINGS);
-
-      if (vaultRaw) {
-        const parsed = JSON.parse(vaultRaw) as Partial<VaultBackup> | { groups?: unknown; items?: unknown };
-
-        if (Array.isArray(parsed.groups)) {
-          groups = parsed.groups.filter(isValidVaultGroup);
-        }
-
-        if (Array.isArray(parsed.items)) {
-          items = parsed.items.filter(isValidVaultItem);
-        }
-
-        if ("settings" in parsed) {
-          settings = mergeSettings(parsed.settings);
-        }
-      }
-
       if (settingsRaw) {
         settings = mergeSettings(JSON.parse(settingsRaw));
       }
-
       const sidebarRaw = localStorage.getItem(STORAGE_KEY_SIDEBAR);
       if (sidebarRaw !== null) {
         sidebarCollapsed = sidebarRaw === "true";
       }
     } catch {
-      groups = cloneGroups();
-      items = cloneItems();
       settings = cloneSettings();
       sidebarCollapsed = false;
     }
 
-    activeItemId = "";
-    revealPassword = settings.revealSelectedPasswordsByDefault;
     generatorLength = settings.defaultGeneratorLength;
     generatedPassword = generatePasswordValue(generatorLength, generatorMode === "with-symbols");
-    hasHydrated = true;
 
-    window.addEventListener("resize", handleResize);
-
-    return () => {
-      window.removeEventListener("resize", handleResize);
-    };
+    try {
+      const exists = await invoke<boolean>("vault_exists");
+      if (exists) {
+        createMode = false;
+        vaultStatus = "locked";
+      } else {
+        createMode = true;
+        vaultStatus = "needs-create";
+      }
+    } catch (error) {
+      console.error("vault_exists failed", error);
+      createMode = false;
+      vaultStatus = "locked";
+      lockError = "Could not contact the secure vault. Restart Keeper.";
+    }
   });
 
-  $: if (hasHydrated) {
-    localStorage.setItem(
-      STORAGE_KEY_VAULT,
-      JSON.stringify({
-        version: 1,
-        groups,
-        items
-      })
-    );
+  onDestroy(() => {
+    if (resizeHandler) {
+      window.removeEventListener("resize", resizeHandler);
+      resizeHandler = null;
+    }
+    detachIdleTimer();
+    if (saveTimer !== null) {
+      clearTimeout(saveTimer);
+      saveTimer = null;
+    }
+  });
 
-    localStorage.setItem(STORAGE_KEY_SETTINGS, JSON.stringify(settings));
-    localStorage.setItem(STORAGE_KEY_SIDEBAR, String(sidebarCollapsed));
+  $: if (hasHydrated && vaultStatus === "unlocked") {
+    void (groups, items);
+    scheduleVaultSave();
+  }
+
+  $: {
+    try {
+      localStorage.setItem(STORAGE_KEY_SETTINGS, JSON.stringify(settings));
+      localStorage.setItem(STORAGE_KEY_SIDEBAR, String(sidebarCollapsed));
+    } catch {
+      /* localStorage unavailable */
+    }
+  }
+
+  $: if (vaultStatus === "unlocked") {
+    scheduleIdleTimer();
   }
 
   $: if (hasHydrated && section === "settings" && generatorLength !== settings.defaultGeneratorLength) {
@@ -851,6 +1058,112 @@
   }
 </script>
 
+{#if vaultStatus === "loading"}
+  <div class="lock-screen">
+    <div class="lock-card">
+      <div class="brand-mark big">K</div>
+      <h1 class="lock-title">Keeper</h1>
+      <p class="lock-subtitle">Loading vault…</p>
+    </div>
+  </div>
+{:else if vaultStatus !== "unlocked"}
+  <div class="lock-screen">
+    <div class="lock-card">
+      <div class="brand-mark big">K</div>
+      <h1 class="lock-title">Keeper</h1>
+      <p class="lock-subtitle">
+        {#if createMode}
+          Create a master password to protect this vault. It is the only key that can decrypt your passwords — Keeper cannot recover it for you.
+        {:else}
+          Enter your master password to unlock.
+        {/if}
+      </p>
+
+      <form class="lock-form" on:submit|preventDefault={handleUnlockSubmit}>
+        <label class="field-stack">
+          <span>Master password</span>
+          <!-- svelte-ignore a11y-autofocus -->
+          <input
+            class="input"
+            type="password"
+            autocomplete={createMode ? "new-password" : "current-password"}
+            bind:value={lockPassword}
+            disabled={lockBusy}
+            autofocus
+          />
+        </label>
+
+        {#if createMode}
+          <label class="field-stack">
+            <span>Confirm password</span>
+            <input
+              class="input"
+              type="password"
+              autocomplete="new-password"
+              bind:value={lockConfirmPassword}
+              disabled={lockBusy}
+            />
+          </label>
+          {#if lockPassword}
+            <div class="feedback-card">
+              <span class={`strength-pill ${statusFromStrength(strengthFromPassword(lockPassword))}`}>
+                {strengthLabel(strengthFromPassword(lockPassword))}
+              </span>
+              <span>{strengthFromPassword(lockPassword)}% strength for your master password.</span>
+            </div>
+          {/if}
+        {/if}
+
+        {#if lockError}
+          <p class="lock-error">{lockError}</p>
+        {/if}
+
+        <div class="button-row">
+          <button class="primary-button" type="submit" disabled={lockBusy}>
+            {#if lockBusy}
+              {createMode ? "Creating vault…" : "Unlocking…"}
+            {:else}
+              {createMode ? "Create vault" : "Unlock"}
+            {/if}
+          </button>
+        </div>
+      </form>
+
+      {#if !createMode}
+        <details class="lock-restore">
+          <summary>Restore from encrypted backup (.kpbak)</summary>
+          <div class="lock-restore-body">
+            <p class="lock-restore-hint">
+              This replaces the current vault on this machine with the contents of the backup file.
+            </p>
+            <label class="field-stack">
+              <span>Backup file</span>
+              <input class="input" type="file" accept=".kpbak,application/json,application/octet-stream" on:change={beginRestore} />
+            </label>
+            {#if restoreFileName}
+              <p class="feedback-line">Selected: {restoreFileName}</p>
+              <label class="field-stack">
+                <span>Master password for this backup</span>
+                <input class="input" type="password" bind:value={restorePassword} disabled={restoreBusy} />
+              </label>
+              {#if restoreError}
+                <p class="lock-error">{restoreError}</p>
+              {/if}
+              <div class="button-row">
+                <button class="primary-button" type="button" on:click={handleRestoreSubmit} disabled={restoreBusy}>
+                  {restoreBusy ? "Restoring…" : "Restore vault"}
+                </button>
+                <button class="secondary-button" type="button" on:click={cancelRestore} disabled={restoreBusy}>
+                  Cancel
+                </button>
+              </div>
+            {/if}
+          </div>
+        </details>
+      {/if}
+    </div>
+  </div>
+{:else}
 <main class:sidebar-collapsed={sidebarCollapsed} class="shell">
   <aside class="sidebar">
     <div class="brand">
@@ -893,6 +1206,7 @@
         <div class="footer-name">Frank</div>
         <div class="footer-note">{flaggedCount} items need review</div>
       </div>
+      <button class="lock-button" type="button" on:click={handleManualLock} title="Lock vault">Lock</button>
     </div>
   </aside>
 
@@ -1629,6 +1943,11 @@
                 <span>Default generator length</span>
                 <input class="input" type="number" min="12" max="64" bind:value={settings.defaultGeneratorLength} />
               </label>
+
+              <label class="field-stack">
+                <span>Auto-lock after (minutes, 0 = disabled)</span>
+                <input class="input" type="number" min="0" max="120" bind:value={settings.autoLockMinutes} />
+              </label>
             </div>
           </article>
         </section>
@@ -1636,6 +1955,7 @@
     {/if}
   </section>
 </main>
+{/if}
 
 {#if pendingDeletePassword}
   <div class="confirm-overlay">

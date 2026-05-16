@@ -1320,3 +1320,115 @@ select.table-select {
     flex-direction: column;
   }
 }
+
+.lock-screen {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background:
+    radial-gradient(circle at 20% 10%, rgba(95, 119, 176, 0.22), transparent 35%),
+    radial-gradient(circle at 80% 90%, rgba(61, 145, 129, 0.20), transparent 30%),
+    linear-gradient(180deg, #0d1114 0%, #080a0c 100%);
+  z-index: 50;
+}
+
+.lock-card {
+  width: 100%;
+  max-width: 420px;
+  background: rgba(17, 21, 27, 0.92);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 16px;
+  padding: 32px;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(6px);
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.brand-mark.big {
+  width: 56px;
+  height: 56px;
+  font-size: 28px;
+  border-radius: 14px;
+  align-self: flex-start;
+}
+
+.lock-title {
+  margin: 4px 0 0 0;
+  font-size: 24px;
+  letter-spacing: 0.5px;
+}
+
+.lock-subtitle {
+  margin: 0;
+  color: #9aa6b8;
+  line-height: 1.5;
+  font-size: 14px;
+}
+
+.lock-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.lock-error {
+  color: #f1958f;
+  background: rgba(241, 149, 143, 0.08);
+  border: 1px solid rgba(241, 149, 143, 0.3);
+  border-radius: 8px;
+  padding: 8px 12px;
+  margin: 0;
+  font-size: 13px;
+}
+
+.lock-restore {
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+  padding-top: 14px;
+}
+
+.lock-restore summary {
+  cursor: pointer;
+  color: #9aa6b8;
+  font-size: 13px;
+  outline: none;
+}
+
+.lock-restore summary:hover {
+  color: #d9e0eb;
+}
+
+.lock-restore-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.lock-restore-hint {
+  color: #9aa6b8;
+  font-size: 12px;
+  margin: 0;
+}
+
+.lock-button {
+  margin-left: auto;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: #d9e0eb;
+  border-radius: 8px;
+  padding: 6px 12px;
+  font-size: 12px;
+  letter-spacing: 0.4px;
+}
+
+.lock-button:hover {
+  background: rgba(241, 149, 143, 0.18);
+  border-color: rgba(241, 149, 143, 0.4);
+  color: #f5d8d5;
+}
+

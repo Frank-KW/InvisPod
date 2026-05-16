@@ -47,7 +47,11 @@ else
   BUILD_ROOT="$ROOT_DIR/src-tauri/target/release"
 fi
 
-PRODUCT_NAME="$(node -e "const fs=require('fs');const p=JSON.parse(fs.readFileSync('$ROOT_DIR/src-tauri/tauri.conf.json','utf8'));console.log(p.productName)")"
+if command -v jq >/dev/null 2>&1; then
+  PRODUCT_NAME="$(jq -r '.productName' "$ROOT_DIR/src-tauri/tauri.conf.json")"
+else
+  PRODUCT_NAME="$(node -p "JSON.parse(require('fs').readFileSync(process.argv[1],'utf8')).productName" "$ROOT_DIR/src-tauri/tauri.conf.json")"
+fi
 APP_PATH="$BUILD_ROOT/bundle/macos/$PRODUCT_NAME.app"
 DAMAGE_ROOT="$BUILD_ROOT/bundle/dmg"
 
@@ -60,7 +64,11 @@ else
   DMG_ARCH="$(uname -m)"
 fi
 
-APP_VERSION="$(node -e "const fs=require('fs');const p=JSON.parse(fs.readFileSync('$ROOT_DIR/package.json','utf8'));console.log(p.version)")"
+if command -v jq >/dev/null 2>&1; then
+  APP_VERSION="$(jq -r '.version' "$ROOT_DIR/package.json")"
+else
+  APP_VERSION="$(node -p "JSON.parse(require('fs').readFileSync(process.argv[1],'utf8')).version" "$ROOT_DIR/package.json")"
+fi
 DMG_NAME="${PRODUCT_NAME}_${APP_VERSION}_${DMG_ARCH}.dmg"
 DMG_PATH="$DAMAGE_ROOT/$DMG_NAME"
 
