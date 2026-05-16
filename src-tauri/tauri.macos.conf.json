@@ -1,0 +1,33 @@
+{
+  "$schema": "./gen/schemas/desktop-schema.json",
+  "bundle": {
+    "active": true,
+    "targets": ["app", "dmg"],
+    "category": "Utility",
+    "shortDescription": "Keeper is a private password vault for grouped credentials.",
+    "longDescription": "Keeper stores passwords in a focused desktop vault where users can organize credentials into groups like Email and Office, then create, edit, and manage entries in one place.",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns"
+    ],
+    "macOS": {
+      "minimumSystemVersion": "12.0",
+      "dmg": {
+        "windowSize": {
+          "width": 960,
+          "height": 540
+        },
+        "appPosition": {
+          "x": 260,
+          "y": 250
+        },
+        "applicationFolderPosition": {
+          "x": 700,
+          "y": 250
+        }
+      }
+    }
+  }
+}

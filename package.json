@@ -1,0 +1,29 @@
+{
+  "name": "keeper",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "dev:desktop": "RUSTUP_HOME=\"$PWD/.rustup\" CARGO_HOME=\"$PWD/.cargo\" PATH=\"$PWD/.cargo/bin:$PATH\" npm run tauri -- dev",
+    "build": "vite build",
+    "preview": "vite preview",
+    "check": "svelte-check --tsconfig ./tsconfig.json",
+    "tauri": "tauri",
+    "release:mac": "bash ./scripts/release-macos.sh",
+    "release:mac:universal": "bash ./scripts/release-macos.sh --target universal-apple-darwin"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "^2.0.0"
+  },
+  "devDependencies": {
+    "@sveltejs/vite-plugin-svelte": "^6.2.4",
+    "@tauri-apps/cli": "^2.0.0",
+    "@tsconfig/svelte": "^5.0.0",
+    "svelte": "^4.2.0",
+    "svelte-check": "^3.6.0",
+    "svelte-preprocess": "^5.1.4",
+    "typescript": "^5.4.0",
+    "vite": "^7.3.1"
+  }
+}
