@@ -1,0 +1,13 @@
+{
+  "README.md": "eb5cb076afcf40e2013a2d57d93b1d654cd414ee4e514c2b3eb4a179e0b4cb76",
+  "package.json": "d52680e2b4446b1f151415714f1376b667ae6747d00cda49fe0bbe6b16218310",
+  "package-lock.json": "213798feffedee6cc4db03a35fc122c1af2cc980bd31b620235028383c233fbb",
+  "src-tauri/Cargo.toml": "2ed6ddb7fab2303a726a913b50d3aee739fe36071a26dbbb957681c3312b5654",
+  "src-tauri/Cargo.lock": "ee8d715944cd0589f1b7d27645078ab0cfcab14190f335b883cc6e26a67047ba",
+  "src-tauri/src/main.rs": "665060817f46f1a836c3f095c35941e0983e80b71eacd08ceca30c94cbf168d2",
+  "src/App.svelte": "301d53b9d1047ad06f8bcf64180477b6ccc8897b37551df162db68b6fb5e4dc6",
+  "src/app.css": "702b3665944fe1d6d6465243fc68f48aa062a678c7c490bad14d5e71c8bd8f47",
+  "tsconfig.json": "a020fe71ec1bd60adace0dbbe09aa67594564b41c385519541b1f4128e1245c5",
+  "src-tauri/tauri.conf.json": "fca882c3d7b238d24bbcc27be57deb8fb868d056d2cd0f16c90d08663a6065b3",
+  "scripts/release-macos.sh": "47347b58696762ce300f8eed7832400b967c4a957123ccdda3fd2e5a67233b15"
+}

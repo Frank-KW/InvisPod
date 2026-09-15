@@ -6,6 +6,7 @@ ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 export RUSTUP_HOME="${RUSTUP_HOME:-$ROOT_DIR/.rustup}"
 export CARGO_HOME="${CARGO_HOME:-$ROOT_DIR/.cargo}"
 export PATH="$CARGO_HOME/bin:$PATH"
+export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$ROOT_DIR/src-tauri/target/github}"
 
 if ! command -v cargo >/dev/null 2>&1; then
   echo "cargo is not available. Install Rust first, or source \"$CARGO_HOME/env\"."
@@ -41,16 +42,30 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+if [[ "$SKIP_SIGNING" -eq 0 ]]; then
+  if [[ -z "${APPLE_CERTIFICATE:-}" ]] && ! security find-identity -v -p codesigning | grep -q 'Developer ID Application'; then
+    echo "No Developer ID Application identity is available. Import one or set APPLE_CERTIFICATE and APPLE_CERTIFICATE_PASSWORD."
+    exit 1
+  fi
+
+  if [[ -z "${APPLE_NOTARY_PROFILE:-}" ]] &&
+     ! { [[ -n "${APPLE_API_ISSUER:-}" ]] && [[ -n "${APPLE_API_KEY:-}" ]] && [[ -n "${APPLE_API_KEY_PATH:-}" ]]; } &&
+     ! { [[ -n "${APPLE_ID:-}" ]] && [[ -n "${APPLE_PASSWORD:-}" ]] && [[ -n "${APPLE_TEAM_ID:-}" ]]; }; then
+    echo "Notarization credentials are required. Set APPLE_NOTARY_PROFILE, the App Store Connect API variables, or the Apple ID variables."
+    exit 1
+  fi
+fi
+
 if [[ -n "$TARGET_TRIPLE" ]]; then
-  BUILD_ROOT="$ROOT_DIR/src-tauri/target/$TARGET_TRIPLE/release"
+  BUILD_ROOT="$CARGO_TARGET_DIR/$TARGET_TRIPLE/release"
 else
-  BUILD_ROOT="$ROOT_DIR/src-tauri/target/release"
+  BUILD_ROOT="$CARGO_TARGET_DIR/release"
 fi
 
 if command -v jq >/dev/null 2>&1; then
-  PRODUCT_NAME="$(jq -r '.productName' "$ROOT_DIR/src-tauri/tauri.conf.json")"
+  PRODUCT_NAME="$(jq -r '.productName' "$ROOT_DIR/src-tauri/tauri.github.conf.json")"
 else
-  PRODUCT_NAME="$(node -p "JSON.parse(require('fs').readFileSync(process.argv[1],'utf8')).productName" "$ROOT_DIR/src-tauri/tauri.conf.json")"
+  PRODUCT_NAME="$(node -p "JSON.parse(require('fs').readFileSync(process.argv[1],'utf8')).productName" "$ROOT_DIR/src-tauri/tauri.github.conf.json")"
 fi
 APP_PATH="$BUILD_ROOT/bundle/macos/$PRODUCT_NAME.app"
 DAMAGE_ROOT="$BUILD_ROOT/bundle/dmg"
@@ -73,7 +88,13 @@ DMG_NAME="${PRODUCT_NAME}_${APP_VERSION}_${DMG_ARCH}.dmg"
 DMG_PATH="$DAMAGE_ROOT/$DMG_NAME"
 
 cd "$ROOT_DIR"
-npm run tauri -- build --bundles app "${PASS_THROUGH_ARGS[@]}"
+npm run tauri -- build --bundles app --config "$ROOT_DIR/src-tauri/tauri.github.conf.json" "${PASS_THROUGH_ARGS[@]}"
+
+if [[ "$SKIP_SIGNING" -eq 1 ]]; then
+  bash "$ROOT_DIR/scripts/verify-macos-bundle.sh" "$APP_PATH"
+else
+  bash "$ROOT_DIR/scripts/verify-macos-bundle.sh" "$APP_PATH" --require-release-signature
+fi
 
 mkdir -p "$DAMAGE_ROOT"
 
@@ -95,7 +116,14 @@ hdiutil create \
   "$DMG_PATH" >/dev/null
 
 if [[ "$SKIP_SIGNING" -eq 0 ]]; then
-  if [[ -n "${APPLE_API_ISSUER:-}" && -n "${APPLE_API_KEY:-}" && -n "${APPLE_API_KEY_PATH:-}" ]]; then
+  if [[ -n "${APPLE_NOTARY_PROFILE:-}" ]]; then
+    echo "Submitting DMG for notarization with a Keychain profile..."
+    xcrun notarytool submit \
+      "$DMG_PATH" \
+      --keychain-profile "$APPLE_NOTARY_PROFILE" \
+      --wait
+    xcrun stapler staple "$DMG_PATH"
+  elif [[ -n "${APPLE_API_ISSUER:-}" && -n "${APPLE_API_KEY:-}" && -n "${APPLE_API_KEY_PATH:-}" ]]; then
     echo "Submitting DMG for notarization with App Store Connect API credentials..."
     xcrun notarytool submit \
       "$DMG_PATH" \
@@ -114,6 +142,8 @@ if [[ "$SKIP_SIGNING" -eq 0 ]]; then
       --wait
     xcrun stapler staple "$DMG_PATH"
   fi
+  xcrun stapler validate "$DMG_PATH"
+  spctl --assess --type open --context context:primary-signature --verbose=4 "$DMG_PATH"
 fi
 
 echo "Created app bundle: $APP_PATH"

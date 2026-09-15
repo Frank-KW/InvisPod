@@ -1,10 +1,11 @@
 {
   "$schema": "./gen/schemas/desktop-schema.json",
-  "productName": "Keeper",
-  "version": "0.1.0",
+  "productName": "InvisPod",
+  "version": "0.1.2",
   "identifier": "com.frankwong.keeper",
   "build": {
     "beforeBuildCommand": "npm run build",
+    "beforeBundleCommand": "bash ./scripts/prepare-icon-composer.sh",
     "beforeDevCommand": "npm run dev",
     "devUrl": "http://localhost:5173",
     "frontendDist": "../dist"
@@ -13,7 +14,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "Keeper",
+        "title": "InvisPod",
         "width": 900,
         "height": 600
       }

@@ -1,0 +1,27 @@
+{
+  "generated_at": "2026-09-14T15:54:03.173833+00:00",
+  "nodes": {
+    "main_vaultstate": {
+      "code_fingerprint": "d3ce95a8b57941c0c4e8f6aa3f7542e3281d29207ddd344e574ecb4e6cf7a057",
+      "label": "VaultState",
+      "last": "2026-09-13T00:55:11.652880+00:00",
+      "provenance": [
+        {
+          "date": "2026-09-13T00:55:11.652880+00:00",
+          "outcome": "useful",
+          "q": "What items are left in the restart development plan, what is the recommended next task, and add an immediate Apple-aligned cyber app-icon redesign task"
+        },
+        {
+          "date": "2026-09-13T00:24:26.382308+00:00",
+          "outcome": "useful",
+          "q": "Restart Keeper development from the 12 September 2026 project review plan"
+        }
+      ],
+      "score": 1.92586135,
+      "source_file": "main.rs",
+      "status": "preferred",
+      "uses": 2
+    }
+  },
+  "version": 1
+}

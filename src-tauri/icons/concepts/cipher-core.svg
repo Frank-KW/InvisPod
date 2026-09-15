@@ -1,0 +1,52 @@
+<svg width="1024" height="1024" viewBox="0 0 1024 1024" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="bg" x1="112" y1="72" x2="902" y2="950" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#21106E"/>
+      <stop offset="0.48" stop-color="#0D1748"/>
+      <stop offset="1" stop-color="#050816"/>
+    </linearGradient>
+    <radialGradient id="aura" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(512 494) rotate(90) scale(382)">
+      <stop stop-color="#29E7FF" stop-opacity="0.34"/>
+      <stop offset="0.55" stop-color="#7B61FF" stop-opacity="0.14"/>
+      <stop offset="1" stop-color="#090B28" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="ring" x1="286" y1="260" x2="764" y2="768" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#7CF6FF"/>
+      <stop offset="0.44" stop-color="#16C7F4"/>
+      <stop offset="1" stop-color="#8C5CFF"/>
+    </linearGradient>
+    <linearGradient id="prismLeft" x1="356" y1="366" x2="540" y2="688" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#B8FAFF"/>
+      <stop offset="1" stop-color="#25D9FF"/>
+    </linearGradient>
+    <linearGradient id="prismRight" x1="668" y1="356" x2="494" y2="690" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#C5A6FF"/>
+      <stop offset="1" stop-color="#7657FF"/>
+    </linearGradient>
+    <linearGradient id="spark" x1="512" y1="449" x2="512" y2="611" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#F4FEFF"/>
+      <stop offset="1" stop-color="#7CF6FF"/>
+    </linearGradient>
+    <filter id="softGlow" x="128" y="112" width="768" height="800" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feGaussianBlur stdDeviation="24"/>
+    </filter>
+    <filter id="coreGlow" x="390" y="382" width="244" height="276" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feGaussianBlur stdDeviation="18"/>
+    </filter>
+  </defs>
+
+  <rect width="1024" height="1024" fill="url(#bg)"/>
+  <circle cx="512" cy="494" r="382" fill="url(#aura)"/>
+  <path d="M512 174L788 334V654L512 814L236 654V334L512 174Z" stroke="#34DDFB" stroke-opacity="0.2" stroke-width="54" filter="url(#softGlow)"/>
+  <g transform="translate(-76.8 -76.8) scale(1.15)">
+  <path fill-rule="evenodd" clip-rule="evenodd" d="M512 188L776 340V644L512 796L248 644V340L512 188ZM512 286L692 390V594L512 698L332 594V390L512 286Z" fill="url(#ring)"/>
+  <path d="M512 286L692 390V594L512 698L332 594V390L512 286Z" fill="#09142F" fill-opacity="0.9"/>
+  <path d="M512 340L356 430V610L512 700V612L438 569V471L512 428V340Z" fill="url(#prismLeft)"/>
+  <path d="M512 340L668 430V610L512 700V612L586 569V471L512 428V340Z" fill="url(#prismRight)"/>
+  <path d="M512 414L604 468V574L512 628L420 574V468L512 414Z" fill="#A57BFF" fill-opacity="0.5" filter="url(#coreGlow)"/>
+  <path d="M512 438L582 478V558L512 598L442 558V478L512 438Z" fill="#071025" stroke="#ABF9FF" stroke-opacity="0.75" stroke-width="8"/>
+  <circle cx="512" cy="510" r="30" fill="url(#spark)"/>
+  <path d="M494 534H530L548 604H476L494 534Z" fill="url(#spark)"/>
+  <path d="M512 206V252M512 744V790M264 350L304 374M720 624L760 648M760 350L720 374M304 624L264 648" stroke="#E8FDFF" stroke-opacity="0.8" stroke-width="14" stroke-linecap="round"/>
+  </g>
+</svg>

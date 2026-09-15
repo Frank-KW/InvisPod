@@ -15,4 +15,10 @@ src-tauri/.cargo/
 
 resources/
 
+# Local Mac App Store signing material
+src-tauri/mac-app-store/*.provisionprofile
+src-tauri/mac-app-store/*.mobileprovision
+release-artifacts/
+graphify-out/
+
 .claude/worktrees/

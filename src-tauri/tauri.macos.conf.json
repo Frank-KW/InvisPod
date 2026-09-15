@@ -4,8 +4,8 @@
     "active": true,
     "targets": ["app", "dmg"],
     "category": "Utility",
-    "shortDescription": "Keeper is a private password vault for grouped credentials.",
-    "longDescription": "Keeper stores passwords in a focused desktop vault where users can organize credentials into groups like Email and Office, then create, edit, and manage entries in one place.",
+    "shortDescription": "InvisPod is a private, offline password vault for macOS.",
+    "longDescription": "InvisPod keeps credentials encrypted on this Mac, with focused tools to organize, generate, import, export, and review passwords without an account or cloud service.",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
@@ -13,7 +13,11 @@
       "icons/icon.icns"
     ],
     "macOS": {
-      "minimumSystemVersion": "12.0",
+      "minimumSystemVersion": "14.0",
+      "infoPlist": "Info.plist",
+      "files": {
+        "Resources/AppIcon.icns": "icons/icon.icns"
+      },
       "dmg": {
         "windowSize": {
           "width": 960,

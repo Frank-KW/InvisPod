@@ -1,0 +1,43 @@
+name: Build Mac App Store Package
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.93.0
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - uses: apple-actions/import-codesign-certs@v3
+        with:
+          p12-file-base64: ${{ secrets.CAMBTIC_DISTRIBUTION_CERTIFICATES }}
+          p12-password: ${{ secrets.CAMBTIC_DISTRIBUTION_CERTIFICATES_PASSWORD }}
+      - run: npm install --global npm@11.6.2
+      - run: npm ci
+      - name: Decode provisioning profile
+        env:
+          PROFILE_BASE64: ${{ secrets.CAMBTIC_INVISPOD_PROVISIONING_PROFILE }}
+        run: echo "$PROFILE_BASE64" | base64 -D > "$RUNNER_TEMP/InvisPod.provisionprofile"
+      - name: Build signed App Store package
+        env:
+          APP_STORE_PROVISIONING_PROFILE: ${{ runner.temp }}/InvisPod.provisionprofile
+          APP_STORE_APP_SIGNING_IDENTITY: ${{ secrets.CAMBTIC_APP_SIGNING_IDENTITY }}
+          APP_STORE_INSTALLER_SIGNING_IDENTITY: ${{ secrets.CAMBTIC_INSTALLER_SIGNING_IDENTITY }}
+        run: npm run release:app-store
+      - uses: actions/upload-artifact@v4
+        with:
+          name: InvisPod-Mac-App-Store
+          path: release-artifacts/app-store/*.pkg
+          if-no-files-found: error

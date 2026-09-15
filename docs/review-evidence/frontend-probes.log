@@ -1,0 +1,6 @@
+CONFIRMED: credential whitespace is silently removed
+CONFIRMED: failed pending save is followed by lock and loss of in-memory edits
+CONFIRMED: password change marks pending or previously failed-save edits clean
+CONFIRMED: malformed/future payload falls back to demo data without rejecting it
+CONFIRMED: lock leaves the generated password and clipboard contents in place
+CONFIRMED: encrypted backup request omits settings

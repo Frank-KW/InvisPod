@@ -1,0 +1,18 @@
+{
+  "$schema": "./gen/schemas/desktop-schema.json",
+  "productName": "InvisPod E2E",
+  "identifier": "com.frankwong.invispod.e2e",
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "InvisPod E2E",
+        "width": 900,
+        "height": 600
+      }
+    ]
+  },
+  "bundle": {
+    "targets": ["app"]
+  }
+}

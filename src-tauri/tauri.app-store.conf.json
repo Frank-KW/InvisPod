@@ -1,0 +1,15 @@
+{
+  "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
+  "productName": "InvisPod",
+  "identifier": "com.cambtic.invispod",
+  "bundle": {
+    "active": true,
+    "targets": ["app"],
+    "category": "Utility",
+    "shortDescription": "A private, offline password vault for macOS.",
+    "longDescription": "InvisPod keeps credentials encrypted on this Mac, with focused tools to organize, generate, import, export, and review passwords without an account or cloud service.",
+    "macOS": {
+      "entitlements": "mac-app-store/InvisPod.entitlements"
+    }
+  }
+}

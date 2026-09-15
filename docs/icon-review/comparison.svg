@@ -1,0 +1,62 @@
+<svg width="1920" height="1200" viewBox="0 0 1920 1200" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="sheet" x1="0" y1="0" x2="1920" y2="1200" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#11172B" />
+      <stop offset="1" stop-color="#050711" />
+    </linearGradient>
+  </defs>
+  <rect width="1920" height="1200" fill="url(#sheet)" />
+  <style>
+    .title { fill: #F7FAFF; font: 700 52px -apple-system, BlinkMacSystemFont, sans-serif; }
+    .section { fill: #8CF7FF; font: 650 25px -apple-system, BlinkMacSystemFont, sans-serif; letter-spacing: 1px; }
+    .label { fill: #EEF2FF; font: 600 23px -apple-system, BlinkMacSystemFont, sans-serif; }
+    .note { fill: #9AA7C7; font: 400 19px -apple-system, BlinkMacSystemFont, sans-serif; }
+    .card { fill: #FFFFFF; fill-opacity: .045; stroke: #FFFFFF; stroke-opacity: .1; }
+  </style>
+
+  <text x="80" y="82" class="title">Keeper · App Icon Review</text>
+  <text x="80" y="124" class="note">Cipher Core selected · 13 September 2026</text>
+
+  <rect x="80" y="165" width="810" height="420" rx="32" class="card" />
+  <text x="116" y="210" class="section">BEFORE / AFTER</text>
+  <image href="rendered/before.svg.png" x="156" y="236" width="300" height="300" />
+  <image href="rendered/cipher-core.svg.png" x="518" y="236" width="300" height="300" />
+  <text x="256" y="566" class="label">Previous</text>
+  <text x="601" y="566" class="label">Cipher Core</text>
+
+  <rect x="930" y="165" width="910" height="420" rx="32" class="card" />
+  <text x="966" y="210" class="section">CONCEPTS</text>
+  <image href="rendered/cipher-core.svg.png" x="970" y="248" width="220" height="220" />
+  <image href="rendered/secure-portal.svg.png" x="1240" y="248" width="220" height="220" />
+  <image href="rendered/data-prism.svg.png" x="1510" y="248" width="220" height="220" />
+  <text x="1003" y="508" class="label">Cipher Core</text>
+  <text x="1263" y="508" class="label">Secure Portal</text>
+  <text x="1551" y="508" class="label">Data Prism</text>
+  <text x="1017" y="541" class="note">selected</text>
+  <text x="1281" y="541" class="note">VPN-adjacent</text>
+  <text x="1555" y="541" class="note">less clear small</text>
+
+  <rect x="80" y="625" width="1760" height="342" rx="32" class="card" />
+  <text x="116" y="670" class="section">APPLE ICON COMPOSER APPEARANCES</text>
+  <image href="rendered/icon-composer-default.png" x="116" y="706" width="210" height="210" />
+  <image href="rendered/icon-composer-dark.png" x="404" y="706" width="210" height="210" />
+  <image href="rendered/icon-composer-tintedlight.png" x="692" y="706" width="210" height="210" />
+  <image href="rendered/icon-composer-tinteddark.png" x="980" y="706" width="210" height="210" />
+  <image href="rendered/icon-composer-clearlight.png" x="1268" y="706" width="210" height="210" />
+  <image href="rendered/icon-composer-cleardark.png" x="1556" y="706" width="210" height="210" />
+  <text x="182" y="944" class="label">Default</text>
+  <text x="477" y="944" class="label">Dark</text>
+  <text x="725" y="944" class="label">Tinted light</text>
+  <text x="1015" y="944" class="label">Tinted dark</text>
+  <text x="1309" y="944" class="label">Clear light</text>
+  <text x="1597" y="944" class="label">Clear dark</text>
+
+  <text x="80" y="1034" class="section">SMALL-SIZE CHECK</text>
+  <text x="80" y="1075" class="note">16 px</text>
+  <image href="sizes/cipher-core/16.png" x="157" y="1050" width="48" height="48" style="image-rendering:pixelated" />
+  <text x="246" y="1075" class="note">32 px</text>
+  <image href="sizes/cipher-core/32.png" x="323" y="1042" width="64" height="64" style="image-rendering:pixelated" />
+  <text x="432" y="1075" class="note">64 px</text>
+  <image href="sizes/cipher-core/64.png" x="509" y="1026" width="96" height="96" />
+  <text x="650" y="1075" class="note">The portal, split data core, and keyhole remain distinguishable.</text>
+</svg>

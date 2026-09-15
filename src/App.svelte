@@ -1,8 +1,16 @@
 <script lang="ts">
   import { onMount, onDestroy, tick } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
+  import { listen } from "@tauri-apps/api/event";
+  import { getCurrentWindow } from "@tauri-apps/api/window";
+  import { clear as clearClipboard, readText, writeText } from "@tauri-apps/plugin-clipboard-manager";
   import { zxcvbn, zxcvbnOptions } from "@zxcvbn-ts/core";
   import * as zxcvbnCommonPackage from "@zxcvbn-ts/language-common";
+  import LifecycleShield from "./lib/LifecycleShield.svelte";
+  import LockScreen from "./lib/LockScreen.svelte";
+  import SecurityCurtain from "./lib/SecurityCurtain.svelte";
+  import { detectBackupKind, type BackupKind } from "./lib/backupFormat";
+  import { VaultSaveQueue, type SavePhase, type SaveState } from "./lib/vaultSaveQueue";
 
   zxcvbnOptions.setOptions({
     dictionary: { ...(zxcvbnCommonPackage.dictionary ?? {}) },
@@ -15,6 +23,8 @@
   type GroupMode = "flat" | "grouped";
   type GeneratorMode = "with-symbols" | "letters-numbers";
   type VaultStatus = "loading" | "needs-create" | "locked" | "unlocked";
+  type BackupPreview = { groupCount: number; itemCount: number };
+  type LifecycleLockEvent = { reason: string };
 
   type VaultGroup = {
     id: string;
@@ -46,52 +56,15 @@
     autoLockMinutes: number;
   };
 
+  // Preserve the original keys so upgrades keep each user's local preferences.
   const STORAGE_KEY_SETTINGS = "keeper.settings.v1";
   const STORAGE_KEY_SIDEBAR = "keeper.sidebar.collapsed";
-  const VAULT_PAYLOAD_VERSION = 2;
+  const VAULT_PAYLOAD_VERSION = 3;
+  const MAX_BACKUP_FILE_BYTES = 16 * 1024 * 1024;
   const symbols = "!@#$%^&*-_=+?";
 
-  const initialGroups: VaultGroup[] = [
-    {
-      id: "group-email",
-      name: "Email",
-      description: "Inbox and communication accounts",
-      createdAt: "2026-01-08T09:30:00.000Z"
-    },
-    {
-      id: "group-office",
-      name: "Office",
-      description: "On-site access, devices, and workspace credentials",
-      createdAt: "2026-01-14T10:15:00.000Z"
-    }
-  ];
-
-  const initialItems: VaultItem[] = [
-    {
-      id: "demo-email",
-      name: "Example Email",
-      username: "user@example.com",
-      password: "change-me-please",
-      category: "Demo",
-      groupId: "group-email",
-      createdAt: "2026-02-01T08:40:00.000Z",
-      updatedAt: "2026-02-01T08:40:00.000Z",
-      strength: 0,
-      status: "alert"
-    },
-    {
-      id: "demo-app",
-      name: "Example App",
-      username: "demo",
-      password: "replace-this-demo-value",
-      category: "Demo",
-      groupId: null,
-      createdAt: "2026-01-19T11:05:00.000Z",
-      updatedAt: "2026-01-19T11:05:00.000Z",
-      strength: 0,
-      status: "alert"
-    }
-  ];
+  const initialGroups: VaultGroup[] = [];
+  const initialItems: VaultItem[] = [];
 
   const initialSettings: AppSettings = {
     defaultGeneratorLength: 18,
@@ -99,7 +72,7 @@
     confirmBeforeDelete: true,
     revealSelectedPasswordsByDefault: false,
     showStrengthFeedback: true,
-    backupFilePrefix: "keeper-backup",
+    backupFilePrefix: "invispod-backup",
     autoLockMinutes: 5
   };
 
@@ -197,16 +170,59 @@
     return shuffle(base).join("");
   };
 
+  const isStringWithin = (value: unknown, maxLength: number, allowEmpty = false): value is string =>
+    typeof value === "string" && value.length <= maxLength && (allowEmpty || value.trim().length > 0);
+
+  const isSecretWithin = (value: unknown, maxLength: number): value is string =>
+    typeof value === "string" && value.length > 0 && value.length <= maxLength;
+
   const isValidVaultItem = (value: unknown): value is VaultItem => {
     if (!value || typeof value !== "object") return false;
     const item = value as VaultItem;
-    return typeof item.id === "string" && typeof item.name === "string" && typeof item.password === "string";
+    return (
+      isStringWithin(item.id, 128) &&
+      isStringWithin(item.name, 512) &&
+      isStringWithin(item.username, 2048) &&
+      isSecretWithin(item.password, 16384) &&
+      isStringWithin(item.category, 512) &&
+      (item.groupId === null || isStringWithin(item.groupId, 128)) &&
+      isStringWithin(item.createdAt, 64) &&
+      isStringWithin(item.updatedAt, 64) &&
+      typeof item.strength === "number" &&
+      Number.isInteger(item.strength) &&
+      item.strength >= 0 &&
+      item.strength <= 100 &&
+      (item.status === "ok" || item.status === "watch" || item.status === "alert")
+    );
   };
 
   const isValidVaultGroup = (value: unknown): value is VaultGroup => {
     if (!value || typeof value !== "object") return false;
     const group = value as VaultGroup;
-    return typeof group.id === "string" && typeof group.name === "string";
+    return (
+      isStringWithin(group.id, 128) &&
+      isStringWithin(group.name, 512) &&
+      isStringWithin(group.description, 4096, true) &&
+      isStringWithin(group.createdAt, 64)
+    );
+  };
+
+  const isValidVaultSettings = (value: unknown): value is AppSettings => {
+    if (!value || typeof value !== "object") return false;
+    const candidate = value as AppSettings;
+    return (
+      Number.isInteger(candidate.defaultGeneratorLength) &&
+      candidate.defaultGeneratorLength >= 12 &&
+      candidate.defaultGeneratorLength <= 64 &&
+      typeof candidate.autoCopyGeneratedPasswords === "boolean" &&
+      typeof candidate.confirmBeforeDelete === "boolean" &&
+      typeof candidate.revealSelectedPasswordsByDefault === "boolean" &&
+      typeof candidate.showStrengthFeedback === "boolean" &&
+      isStringWithin(candidate.backupFilePrefix, 128) &&
+      Number.isInteger(candidate.autoLockMinutes) &&
+      candidate.autoLockMinutes >= 0 &&
+      candidate.autoLockMinutes <= 120
+    );
   };
 
   const mergeSettings = (value: unknown): AppSettings => {
@@ -280,19 +296,40 @@
   let lockConfirmPassword = "";
   let lockError = "";
   let lockBusy = false;
+  let currentMasterPassword = "";
+  let newMasterPassword = "";
+  let confirmNewMasterPassword = "";
+  let changePasswordError = "";
+  let changePasswordSuccess = "";
+  let changePasswordBusy = false;
   let createMode = false;
   let restoreFileName = "";
   let restoreFileContent = "";
+  let restoreKind: BackupKind = "encrypted";
   let restorePassword = "";
+  let restoreConfirmPassword = "";
   let restoreError = "";
   let restoreBusy = false;
-  let saveTimer: ReturnType<typeof setTimeout> | null = null;
+  let restorePreview: BackupPreview | null = null;
+  let saveQueue: VaultSaveQueue | null = null;
+  let savePhase: SavePhase = "saved";
+  let saveError = "";
+  let lockBlockedMessage = "";
+  let lockRecoveryBusy = false;
+  let clipboardClearTimer: ReturnType<typeof setTimeout> | null = null;
+  let ownedClipboardValue = "";
   let idleTimer: ReturnType<typeof setTimeout> | null = null;
   let activityHandler: ((event: Event) => void) | null = null;
   let lastActivityAt = 0;
+  let closeUnlisten: (() => void) | null = null;
+  let lifecycleUnlisten: (() => void) | null = null;
+  let allowWindowClose = false;
+  let closeAfterRecovery = false;
+  let lifecycleShielded = false;
 
   const ACTIVITY_THROTTLE_MS = 1000;
   const SAVE_DEBOUNCE_MS = 250;
+  const CLIPBOARD_CLEAR_MS = 30_000;
 
   const getGroup = (groupId: string | null) => groups.find((group) => group.id === groupId) ?? null;
 
@@ -411,7 +448,7 @@
   const savePassword = () => {
     const name = entryName.trim();
     const username = entryUsername.trim();
-    const password = entryPassword.trim();
+    const password = entryPassword;
 
     if (!name || !username || !password) return;
 
@@ -616,18 +653,71 @@
     }, 2200);
   };
 
-  const serializeVaultPayload = () =>
-    JSON.stringify({ version: VAULT_PAYLOAD_VERSION, groups, items });
+  const serializeVaultPayload = (exportedAt?: string) =>
+    JSON.stringify({
+      version: VAULT_PAYLOAD_VERSION,
+      ...(exportedAt ? { exportedAt } : {}),
+      groups,
+      items,
+      settings
+    });
 
   const applyVaultPayload = (json: string) => {
-    try {
-      const parsed = JSON.parse(json) as { groups?: unknown; items?: unknown };
-      groups = Array.isArray(parsed.groups) ? parsed.groups.filter(isValidVaultGroup) : cloneGroups();
-      items = Array.isArray(parsed.items) ? parsed.items.filter(isValidVaultItem) : cloneItems();
-    } catch {
-      groups = cloneGroups();
-      items = cloneItems();
+    const parsed = JSON.parse(json) as {
+      version?: unknown;
+      groups?: unknown;
+      items?: unknown;
+      settings?: unknown;
+    };
+    if (parsed.version !== 2 && parsed.version !== VAULT_PAYLOAD_VERSION) {
+      throw new Error("This vault uses an unsupported payload version.");
     }
+    if (!Array.isArray(parsed.groups) || !parsed.groups.every(isValidVaultGroup)) {
+      throw new Error("This vault contains invalid group data.");
+    }
+    if (!Array.isArray(parsed.items) || !parsed.items.every(isValidVaultItem)) {
+      throw new Error("This vault contains invalid password data.");
+    }
+    if (
+      (parsed.version === VAULT_PAYLOAD_VERSION && !isValidVaultSettings(parsed.settings)) ||
+      (parsed.version === 2 && parsed.settings !== undefined && !isValidVaultSettings(parsed.settings))
+    ) {
+      throw new Error("This vault contains invalid settings.");
+    }
+
+    const groupIds = new Set(parsed.groups.map((group) => group.id));
+    const itemIds = new Set(parsed.items.map((item) => item.id));
+    if (
+      groupIds.size !== parsed.groups.length ||
+      itemIds.size !== parsed.items.length ||
+      parsed.items.some((item) => item.groupId !== null && !groupIds.has(item.groupId))
+    ) {
+      throw new Error("This vault contains invalid or duplicate record references.");
+    }
+
+    groups = parsed.groups.map((group) => ({ ...group }));
+    items = parsed.items.map((item) => ({ ...item }));
+    if (parsed.settings !== undefined) {
+      settings = mergeSettings(parsed.settings);
+    }
+  };
+
+  const updateSaveState = (state: SaveState) => {
+    savePhase = state.phase;
+    saveError = state.error;
+  };
+
+  const initializeSaveQueue = (savedPayload: string) => {
+    saveQueue?.dispose();
+    saveQueue = new VaultSaveQueue({
+      getPayload: serializeVaultPayload,
+      save: async (payload) => {
+        await invoke("save_vault", { payload });
+      },
+      onState: updateSaveState,
+      delayMs: SAVE_DEBOUNCE_MS
+    });
+    saveQueue.markSaved(savedPayload);
   };
 
   const resetEphemeralVaultUiState = () => {
@@ -643,6 +733,75 @@
     pendingGroupDeleteId = null;
     copyFeedback = "";
     backupFeedback = "";
+    generatedPassword = "";
+    restoreFileName = "";
+    restoreFileContent = "";
+    restoreKind = "encrypted";
+    restorePassword = "";
+    restoreConfirmPassword = "";
+    restoreError = "";
+    restorePreview = null;
+    currentMasterPassword = "";
+    newMasterPassword = "";
+    confirmNewMasterPassword = "";
+    changePasswordError = "";
+    changePasswordSuccess = "";
+    changePasswordBusy = false;
+  };
+
+  const handleChangePasswordSubmit = async () => {
+    if (changePasswordBusy) return;
+    if (!currentMasterPassword || !newMasterPassword || !confirmNewMasterPassword) {
+      changePasswordError = "All fields are required.";
+      changePasswordSuccess = "";
+      return;
+    }
+    if (newMasterPassword.length < 8) {
+      changePasswordError = "New master password must be at least 8 characters.";
+      changePasswordSuccess = "";
+      return;
+    }
+    if (newMasterPassword !== confirmNewMasterPassword) {
+      changePasswordError = "New passwords do not match.";
+      changePasswordSuccess = "";
+      return;
+    }
+    changePasswordBusy = true;
+    changePasswordError = "";
+    changePasswordSuccess = "";
+    try {
+      await flushPendingSave();
+      const payload = serializeVaultPayload();
+      await invoke("change_master_password", {
+        currentPassword: currentMasterPassword,
+        newPassword: newMasterPassword,
+        payload
+      });
+      saveQueue?.markSaved(payload);
+      changePasswordSuccess = "Master password updated successfully.";
+      currentMasterPassword = "";
+      newMasterPassword = "";
+      confirmNewMasterPassword = "";
+      noteActivity();
+    } catch (error) {
+      changePasswordError = typeof error === "string" ? error : "Failed to change master password.";
+    } finally {
+      changePasswordBusy = false;
+    }
+  };
+
+  const cancelSecurityOperation = async () => {
+    try {
+      await invoke("cancel_vault_operation");
+      if (lockBusy) lockError = "Cancelling security operation…";
+      if (restoreBusy) restoreError = "Cancelling security operation…";
+      if (changePasswordBusy) changePasswordError = "Cancelling security operation…";
+    } catch (error) {
+      const message = typeof error === "string" ? error : "InvisPod could not cancel the operation.";
+      if (lockBusy) lockError = message;
+      if (restoreBusy) restoreError = message;
+      if (changePasswordBusy) changePasswordError = message;
+    }
   };
 
   const stopIdleTimer = () => {
@@ -691,44 +850,105 @@
   };
 
   const flushPendingSave = async () => {
-    if (saveTimer === null) return;
-    clearTimeout(saveTimer);
-    saveTimer = null;
-    try {
-      await invoke("save_vault", { payload: serializeVaultPayload() });
-    } catch (error) {
-      console.error("Vault save failed", error);
-    }
+    await saveQueue?.flush();
   };
 
   const scheduleVaultSave = () => {
-    if (vaultStatus !== "unlocked") return;
-    if (saveTimer !== null) clearTimeout(saveTimer);
-    saveTimer = setTimeout(() => {
-      saveTimer = null;
-      invoke("save_vault", { payload: serializeVaultPayload() }).catch((error) => {
-        console.error("Vault save failed", error);
-      });
-    }, SAVE_DEBOUNCE_MS);
+    if (vaultStatus === "unlocked") saveQueue?.schedule();
   };
 
-  const lockNow = async (message = "") => {
-    detachIdleTimer();
-    await flushPendingSave();
+  const retrySave = async () => {
     try {
-      await invoke("lock_vault");
-    } catch (error) {
-      console.error("lock_vault failed", error);
+      await flushPendingSave();
+    } catch {
+      // The queue retains the latest revision and publishes the failure details.
     }
+  };
+
+  const clearOwnedClipboard = async () => {
+    if (clipboardClearTimer !== null) {
+      clearTimeout(clipboardClearTimer);
+      clipboardClearTimer = null;
+    }
+    const value = ownedClipboardValue;
+    ownedClipboardValue = "";
+    if (!value) return;
+    try {
+      if ((await readText()) === value) {
+        await clearClipboard();
+      }
+    } catch {
+      // Clipboard permissions may no longer be available while the app is locking.
+    }
+  };
+
+  const completeLock = (message: string) => {
+    detachIdleTimer();
+    saveQueue?.dispose();
+    saveQueue = null;
     resetEphemeralVaultUiState();
     groups = [];
     items = [];
+    savePhase = "saved";
+    saveError = "";
+    lockBlockedMessage = "";
     hasHydrated = false;
     lockPassword = "";
     lockConfirmPassword = "";
     lockError = message;
     createMode = false;
     vaultStatus = "locked";
+    lifecycleShielded = false;
+  };
+
+  const lockNow = async (message = "") => {
+    stopIdleTimer();
+    try {
+      await flushPendingSave();
+      await clearOwnedClipboard();
+      await invoke("lock_vault");
+      completeLock(message);
+      return true;
+    } catch (error) {
+      const detail = typeof error === "string" ? error : "InvisPod could not save and lock the vault.";
+      savePhase = "failed";
+      saveError = detail;
+      lockBlockedMessage = message || "Lock requested.";
+      return false;
+    }
+  };
+
+  const retrySaveAndLock = async () => {
+    if (lockRecoveryBusy) return;
+    lockRecoveryBusy = true;
+    try {
+      const shouldClose = closeAfterRecovery;
+      const locked = await lockNow(lockBlockedMessage);
+      if (locked && shouldClose) {
+        allowWindowClose = true;
+        await getCurrentWindow().destroy();
+      }
+    } finally {
+      lockRecoveryBusy = false;
+    }
+  };
+
+  const lockAndDiscardUnsaved = async () => {
+    if (lockRecoveryBusy) return;
+    lockRecoveryBusy = true;
+    try {
+      await clearOwnedClipboard();
+      await invoke("lock_vault");
+      completeLock("Vault locked. Unsaved changes were discarded at your request.");
+      if (closeAfterRecovery) {
+        allowWindowClose = true;
+        await getCurrentWindow().destroy();
+      }
+    } catch (error) {
+      saveError = typeof error === "string" ? error : "InvisPod could not lock the vault.";
+    } finally {
+      lockRecoveryBusy = false;
+    }
   };
 
   const handleUnlockSubmit = async () => {
@@ -748,7 +968,8 @@
         const initialPayload = JSON.stringify({
           version: VAULT_PAYLOAD_VERSION,
           groups: cloneGroups(),
-          items: cloneItems()
+          items: cloneItems(),
+          settings
         });
         await invoke("create_vault", {
           masterPassword: lockPassword,
@@ -756,9 +977,15 @@
         });
         const json = await invoke<string>("unlock_vault", { masterPassword: lockPassword });
         applyVaultPayload(json);
-        finishUnlock();
+        finishUnlock(json);
       } catch (error) {
-        lockError = typeof error === "string" ? error : "Could not create vault.";
+        await invoke("lock_vault").catch(() => undefined);
+        lockError =
+          typeof error === "string"
+            ? error
+            : error instanceof Error
+              ? error.message
+              : "Could not create vault.";
       } finally {
         lockBusy = false;
       }
@@ -772,16 +999,22 @@
       try {
         const json = await invoke<string>("unlock_vault", { masterPassword: lockPassword });
         applyVaultPayload(json);
-        finishUnlock();
+        finishUnlock(json);
       } catch (error) {
-        lockError = typeof error === "string" ? error : "Could not unlock vault.";
+        await invoke("lock_vault").catch(() => undefined);
+        lockError =
+          typeof error === "string"
+            ? error
+            : error instanceof Error
+              ? error.message
+              : "Could not unlock vault.";
       } finally {
         lockBusy = false;
       }
     }
   };
 
-  const finishUnlock = () => {
+  const finishUnlock = (savedPayload: string) => {
     lockPassword = "";
     lockConfirmPassword = "";
     lockError = "";
@@ -790,12 +1023,14 @@
     revealPassword = settings.revealSelectedPasswordsByDefault;
     generatorLength = settings.defaultGeneratorLength;
     generatedPassword = generatePasswordValue(generatorLength, generatorMode === "with-symbols");
+    initializeSaveQueue(savedPayload);
     hasHydrated = true;
     lastActivityAt = Date.now();
     startIdleTimer();
   };
 
   const handleManualLock = () => {
+    closeAfterRecovery = false;
     void lockNow("");
   };
 
@@ -804,13 +1039,25 @@
     const file = input.files?.[0];
     input.value = "";
     if (!file) return;
+    if (file.size > MAX_BACKUP_FILE_BYTES) {
+      cancelRestore();
+      restoreError = "Backup file is too large.";
+      return;
+    }
     try {
       restoreFileContent = await file.text();
       restoreFileName = file.name;
+      restoreKind = detectBackupKind(restoreFileContent);
+      restorePassword = "";
+      restoreConfirmPassword = "";
       restoreError = "";
+      restorePreview = null;
     } catch {
       restoreFileContent = "";
       restoreFileName = "";
+      restoreKind = "encrypted";
+      restorePassword = "";
+      restoreConfirmPassword = "";
       restoreError = "Could not read the selected file.";
     }
   };
@@ -818,24 +1065,68 @@
   const cancelRestore = () => {
     restoreFileContent = "";
     restoreFileName = "";
+    restoreKind = "encrypted";
     restorePassword = "";
+    restoreConfirmPassword = "";
     restoreError = "";
+    restorePreview = null;
   };
 
   const handleRestoreSubmit = async () => {
-    if (!restoreFileContent || !restorePassword || restoreBusy) return;
+    if (!restoreFileContent || restoreBusy || (restoreKind === "encrypted" && !restorePassword)) return;
     restoreBusy = true;
     restoreError = "";
     try {
-      const json = await invoke<string>("restore_backup", {
-        masterPassword: restorePassword,
-        backupJson: restoreFileContent
-      });
+      restorePreview =
+        restoreKind === "legacy-plaintext"
+          ? await invoke<BackupPreview>("inspect_legacy_backup", {
+              backupJson: restoreFileContent
+            })
+          : await invoke<BackupPreview>("inspect_backup", {
+              masterPassword: restorePassword,
+              backupJson: restoreFileContent
+            });
+    } catch (error) {
+      restorePreview = null;
+      restoreError = typeof error === "string" ? error : "InvisPod could not validate this backup.";
+    } finally {
+      restoreBusy = false;
+    }
+  };
+
+  const confirmRestore = async () => {
+    if (!restorePreview || !restoreFileContent || !restorePassword || restoreBusy) return;
+    if (restoreKind === "legacy-plaintext") {
+      if (restorePassword.length < 8) {
+        restoreError = "New master password must be at least 8 characters.";
+        return;
+      }
+      if (restorePassword !== restoreConfirmPassword) {
+        restoreError = "New master passwords do not match.";
+        return;
+      }
+    }
+    restoreBusy = true;
+    restoreError = "";
+    try {
+      const json =
+        restoreKind === "legacy-plaintext"
+          ? await invoke<string>("restore_legacy_backup", {
+              newMasterPassword: restorePassword,
+              backupJson: restoreFileContent
+            })
+          : await invoke<string>("restore_backup", {
+              masterPassword: restorePassword,
+              backupJson: restoreFileContent
+            });
       applyVaultPayload(json);
       restoreFileContent = "";
       restoreFileName = "";
+      restoreKind = "encrypted";
       restorePassword = "";
-      finishUnlock();
+      restoreConfirmPassword = "";
+      restorePreview = null;
+      finishUnlock(json);
     } catch (error) {
       restoreError = typeof error === "string" ? error : "Restore failed.";
     } finally {
@@ -845,10 +1136,12 @@
 
   const copyText = async (value: string, kind: "generator" | "copy") => {
     try {
-      if (!navigator.clipboard?.writeText) {
-        throw new Error("Clipboard API unavailable.");
-      }
-      await navigator.clipboard.writeText(value);
+      await writeText(value, { label: "InvisPod password" });
+      if (clipboardClearTimer !== null) clearTimeout(clipboardClearTimer);
+      ownedClipboardValue = value;
+      clipboardClearTimer = setTimeout(() => {
+        void clearOwnedClipboard();
+      }, CLIPBOARD_CLEAR_MS);
       setFeedback(kind, "Copied to clipboard.");
       noteActivity();
     } catch {
@@ -875,17 +1168,12 @@
     if (vaultStatus !== "unlocked") return;
     try {
       await flushPendingSave();
-      const payload = JSON.stringify({
-        version: VAULT_PAYLOAD_VERSION,
-        exportedAt: new Date().toISOString(),
-        groups,
-        items
-      });
+      const payload = serializeVaultPayload(new Date().toISOString());
       const encrypted = await invoke<string>("export_backup", { payload });
       const blob = new Blob([encrypted], { type: "application/octet-stream" });
       const link = document.createElement("a");
       const stamp = new Date().toISOString().slice(0, 10);
-      const safePrefix = settings.backupFilePrefix.trim() || "keeper-backup";
+      const safePrefix = settings.backupFilePrefix.trim() || "invispod-backup";
       const objectUrl = URL.createObjectURL(blob);
 
       link.href = objectUrl;
@@ -899,25 +1187,61 @@
     }
   };
 
-  const resetAllData = () => {
-    if (!window.confirm("Reset Keeper to the starter demo data? This replaces your current vault contents.")) return;
-
-    groups = cloneGroups();
-    items = cloneItems();
-    settings = cloneSettings();
-    generatorLength = settings.defaultGeneratorLength;
-    generatedPassword = generatePasswordValue(generatorLength, generatorMode === "with-symbols");
-    resetEphemeralVaultUiState();
-    sortKey = "created-desc";
-    groupMode = "flat";
-    setFeedback("backup", "Restored starter data.");
-  };
-
   let resizeHandler: (() => void) | null = null;
+
+  const handleLifecycleLockRequest = async (reason: string) => {
+    closeAfterRecovery = false;
+    lifecycleShielded = true;
+    await tick();
+    const message = `Vault locked for system security. ${reason}`;
+    const savedAndLocked = await lockNow(message);
+    if (savedAndLocked) return;
+
+    try {
+      await clearOwnedClipboard();
+      await invoke("lock_vault");
+      completeLock(
+        `${message} InvisPod could not save the newest revision, so it was discarded before the vault was locked.`
+      );
+    } catch (error) {
+      savePhase = "failed";
+      saveError = typeof error === "string" ? error : "InvisPod could not complete the security lock.";
+      lifecycleShielded = true;
+    }
+  };
 
   onMount(async () => {
     resizeHandler = () => updatePasswordTableOverflowHint();
     window.addEventListener("resize", resizeHandler);
+
+    try {
+      const appWindow = getCurrentWindow();
+      lifecycleUnlisten = await listen<LifecycleLockEvent>(
+        "invispod://lifecycle-lock-requested",
+        (event) => {
+          void handleLifecycleLockRequest(event.payload.reason);
+        }
+      );
+      closeUnlisten = await appWindow.onCloseRequested(async (event) => {
+        if (allowWindowClose || vaultStatus !== "unlocked") return;
+        event.preventDefault();
+        stopIdleTimer();
+        try {
+          await flushPendingSave();
+          await clearOwnedClipboard();
+          await invoke("lock_vault");
+          allowWindowClose = true;
+          await appWindow.destroy();
+        } catch (error) {
+          savePhase = "failed";
+          saveError = typeof error === "string" ? error : "InvisPod could not save before closing.";
+          lockBlockedMessage = "Close requested.";
+          closeAfterRecovery = true;
+        }
+      });
+    } catch {
+      // Browser-only previews do not expose a native Tauri window.
+    }
 
     try {
       const settingsRaw = localStorage.getItem(STORAGE_KEY_SETTINGS);
@@ -949,7 +1273,7 @@
       console.error("vault_exists failed", error);
       createMode = false;
       vaultStatus = "locked";
-      lockError = "Could not contact the secure vault. Restart Keeper.";
+      lockError = "Could not contact the secure vault. Restart InvisPod.";
     }
   });
 
@@ -958,15 +1282,20 @@
       window.removeEventListener("resize", resizeHandler);
       resizeHandler = null;
     }
+    closeUnlisten?.();
+    closeUnlisten = null;
+    lifecycleUnlisten?.();
+    lifecycleUnlisten = null;
     detachIdleTimer();
-    if (saveTimer !== null) {
-      clearTimeout(saveTimer);
-      saveTimer = null;
-    }
+    saveQueue?.dispose();
+    saveQueue = null;
+    if (clipboardClearTimer !== null) clearTimeout(clipboardClearTimer);
+    clipboardClearTimer = null;
+    ownedClipboardValue = "";
   });
 
   $: if (hasHydrated && vaultStatus === "unlocked") {
-    void (groups, items);
+    void (groups, items, settings);
     scheduleVaultSave();
   }
 
@@ -1058,155 +1387,154 @@
   }
 </script>
 
-{#if vaultStatus === "loading"}
-  <div class="lock-screen">
-    <div class="lock-card">
-      <div class="brand-mark big">K</div>
-      <h1 class="lock-title">Keeper</h1>
-      <p class="lock-subtitle">Loading vault…</p>
-    </div>
-  </div>
+{#if lifecycleShielded}
+  <LifecycleShield />
+{:else if vaultStatus === "loading"}
+  <LockScreen loading />
 {:else if vaultStatus !== "unlocked"}
-  <div class="lock-screen">
-    <div class="lock-card">
-      <div class="brand-mark big">K</div>
-      <h1 class="lock-title">Keeper</h1>
-      <p class="lock-subtitle">
-        {#if createMode}
-          Create a master password to protect this vault. It is the only key that can decrypt your passwords — Keeper cannot recover it for you.
-        {:else}
-          Enter your master password to unlock.
-        {/if}
-      </p>
-
-      <form class="lock-form" on:submit|preventDefault={handleUnlockSubmit}>
-        <label class="field-stack">
-          <span>Master password</span>
-          <!-- svelte-ignore a11y-autofocus -->
-          <input
-            class="input"
-            type="password"
-            autocomplete={createMode ? "new-password" : "current-password"}
-            bind:value={lockPassword}
-            disabled={lockBusy}
-            autofocus
-          />
-        </label>
-
-        {#if createMode}
-          <label class="field-stack">
-            <span>Confirm password</span>
-            <input
-              class="input"
-              type="password"
-              autocomplete="new-password"
-              bind:value={lockConfirmPassword}
-              disabled={lockBusy}
-            />
-          </label>
-          {#if lockPassword}
-            <div class="feedback-card">
-              <span class={`strength-pill ${statusFromStrength(strengthFromPassword(lockPassword))}`}>
-                {strengthLabel(strengthFromPassword(lockPassword))}
-              </span>
-              <span>{strengthFromPassword(lockPassword)}% strength for your master password.</span>
-            </div>
-          {/if}
-        {/if}
-
-        {#if lockError}
-          <p class="lock-error">{lockError}</p>
-        {/if}
-
-        <div class="button-row">
-          <button class="primary-button" type="submit" disabled={lockBusy}>
-            {#if lockBusy}
-              {createMode ? "Creating vault…" : "Unlocking…"}
-            {:else}
-              {createMode ? "Create vault" : "Unlock"}
-            {/if}
-          </button>
-        </div>
-      </form>
-
-      {#if !createMode}
-        <details class="lock-restore">
-          <summary>Restore from encrypted backup (.kpbak)</summary>
-          <div class="lock-restore-body">
-            <p class="lock-restore-hint">
-              This replaces the current vault on this machine with the contents of the backup file.
-            </p>
-            <label class="field-stack">
-              <span>Backup file</span>
-              <input class="input" type="file" accept=".kpbak,application/json,application/octet-stream" on:change={beginRestore} />
-            </label>
-            {#if restoreFileName}
-              <p class="feedback-line">Selected: {restoreFileName}</p>
-              <label class="field-stack">
-                <span>Master password for this backup</span>
-                <input class="input" type="password" bind:value={restorePassword} disabled={restoreBusy} />
-              </label>
-              {#if restoreError}
-                <p class="lock-error">{restoreError}</p>
-              {/if}
-              <div class="button-row">
-                <button class="primary-button" type="button" on:click={handleRestoreSubmit} disabled={restoreBusy}>
-                  {restoreBusy ? "Restoring…" : "Restore vault"}
-                </button>
-                <button class="secondary-button" type="button" on:click={cancelRestore} disabled={restoreBusy}>
-                  Cancel
-                </button>
-              </div>
-            {/if}
-          </div>
-        </details>
-      {/if}
-    </div>
-  </div>
+  <LockScreen
+    {createMode}
+    {lockBusy}
+    {lockError}
+    {restoreFileName}
+    {restoreKind}
+    {restoreError}
+    {restoreBusy}
+    {restorePreview}
+    {strengthFromPassword}
+    {statusFromStrength}
+    {strengthLabel}
+    bind:lockPassword
+    bind:lockConfirmPassword
+    bind:restorePassword
+    bind:restoreConfirmPassword
+    onUnlock={handleUnlockSubmit}
+    onCancelOperation={cancelSecurityOperation}
+    onSelectRestore={beginRestore}
+    onReviewRestore={handleRestoreSubmit}
+    onConfirmRestore={confirmRestore}
+    onCancelRestore={cancelRestore}
+  />
+{:else if lockBlockedMessage}
+  <SecurityCurtain
+    message={lockBlockedMessage}
+    {saveError}
+    busy={lockRecoveryBusy}
+    onRetry={retrySaveAndLock}
+    onDiscard={lockAndDiscardUnsaved}
+  />
 {:else}
 <main class:sidebar-collapsed={sidebarCollapsed} class="shell">
+  <div class={`save-indicator ${savePhase}`} role="status" aria-live="polite">
+    <span class="save-indicator-dot"></span>
+    <span>
+      {savePhase === "saved"
+        ? "Saved"
+        : savePhase === "saving"
+          ? "Saving…"
+          : savePhase === "unsaved"
+            ? "Unsaved changes"
+            : "Save failed"}
+    </span>
+    {#if savePhase === "failed"}
+      <button type="button" on:click={retrySave}>Retry</button>
+    {/if}
+  </div>
   <aside class="sidebar">
     <div class="brand">
-      <button class="sidebar-toggle" type="button" on:click={toggleSidebar} aria-label={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}>
-        <span class:collapsed={sidebarCollapsed} class="toggle-glyph">|||</span>
-      </button>
-      <div class="brand-mark">K</div>
-      <div class="brand-copy">
-        <div class="brand-name">Keeper</div>
-        <div class="brand-subtitle">Private vault</div>
+      <div class="brand-identity">
+        <div class="brand-mark">KV</div>
+        <div class="brand-copy">
+          <div class="brand-name">InvisPod</div>
+          <div class="brand-subtitle">Private vault</div>
+        </div>
       </div>
+      <button class="sidebar-toggle" type="button" on:click={toggleSidebar} aria-label={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"} title={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}>
+        <svg aria-hidden="true" viewBox="0 0 20 20">
+          <rect x="2.5" y="3" width="15" height="14" rx="3"></rect>
+          <path d="M7 3v14"></path>
+          <path class:collapsed={sidebarCollapsed} class="toggle-chevron" d="m12 7-3 3 3 3"></path>
+        </svg>
+      </button>
     </div>
 
-    <nav class="nav">
-      <button type="button" class:active={section === "main"} on:click={() => setSection("main")}>
-        <span class="nav-icon">M</span>
-        <span>Main</span>
-        <span class="badge">{items.length}</span>
-      </button>
-      <button type="button" class:active={section === "passwords"} on:click={() => setSection("passwords")}>
-        <span class="nav-icon">P</span>
-        <span>Passwords</span>
-        <span class="badge">{items.length}</span>
-      </button>
-      <button type="button" class:active={section === "groups"} on:click={() => setSection("groups")}>
-        <span class="nav-icon">G</span>
-        <span>Groups</span>
-        <span class="badge">{totalGroups}</span>
-      </button>
-      <button type="button" class:active={section === "settings"} on:click={() => setSection("settings")}>
-        <span class="nav-icon">S</span>
-        <span>Settings</span>
-        <span class="badge">1</span>
-      </button>
-    </nav>
+    <div class="nav-section">
+      <p class="nav-section-label">Vault</p>
+      <nav class="nav" aria-label="Vault navigation">
+        <button type="button" class:active={section === "main"} on:click={() => setSection("main")} title="Overview">
+          <span class="nav-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24">
+              <rect x="3.5" y="3.5" width="7" height="7" rx="2"></rect>
+              <rect x="13.5" y="3.5" width="7" height="7" rx="2"></rect>
+              <rect x="3.5" y="13.5" width="7" height="7" rx="2"></rect>
+              <rect x="13.5" y="13.5" width="7" height="7" rx="2"></rect>
+            </svg>
+          </span>
+          <span class="nav-text">Overview</span>
+        </button>
+        <button type="button" class:active={section === "passwords"} on:click={() => setSection("passwords")} title="Passwords">
+          <span class="nav-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24">
+              <circle cx="8.5" cy="11.5" r="4.5"></circle>
+              <path d="m12.3 14.2 8.2 0"></path>
+              <path d="M17.5 14.2v3"></path>
+              <path d="M20.5 14.2v2"></path>
+            </svg>
+          </span>
+          <span class="nav-text">Passwords</span>
+          <span class="badge">{items.length}</span>
+        </button>
+        <button type="button" class:active={section === "groups"} on:click={() => setSection("groups")} title="Groups">
+          <span class="nav-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24">
+              <path d="M3.5 7.5h6l1.8 2h9.2v8.2a2.3 2.3 0 0 1-2.3 2.3H5.8a2.3 2.3 0 0 1-2.3-2.3V7.5Z"></path>
+              <path d="M3.5 7.5V6.3A2.3 2.3 0 0 1 5.8 4h3.7l1.8 2h6.9a2.3 2.3 0 0 1 2.3 2.3v1.2"></path>
+            </svg>
+          </span>
+          <span class="nav-text">Groups</span>
+          <span class="badge">{totalGroups}</span>
+        </button>
+        <button type="button" class:active={section === "settings"} on:click={() => setSection("settings")} title="Settings">
+          <span class="nav-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24">
+              <path d="M4 7h9"></path>
+              <path d="M17 7h3"></path>
+              <circle cx="15" cy="7" r="2"></circle>
+              <path d="M4 17h3"></path>
+              <path d="M11 17h9"></path>
+              <circle cx="9" cy="17" r="2"></circle>
+            </svg>
+          </span>
+          <span class="nav-text">Settings</span>
+        </button>
+      </nav>
+    </div>
 
     <div class="sidebar-footer">
-      <div class="profile-dot">F</div>
-      <div class="footer-copy">
-        <div class="footer-name">Frank</div>
-        <div class="footer-note">{flaggedCount} items need review</div>
+      <div class="vault-status">
+        <div class="profile-dot" aria-hidden="true">
+          <svg viewBox="0 0 24 24">
+            <path d="M12 3.5 19 6v5.2c0 4.5-2.8 7.6-7 9.3-4.2-1.7-7-4.8-7-9.3V6l7-2.5Z"></path>
+            <path d="m9.2 12.2 1.8 1.8 3.9-4"></path>
+          </svg>
+        </div>
+        <div class="footer-copy">
+          <div class="footer-name">Local vault</div>
+          <div class:attention={flaggedCount > 0} class="footer-note">
+            <span class="status-dot"></span>
+            {flaggedCount === 0
+              ? "All items look good"
+              : `${flaggedCount} ${flaggedCount === 1 ? "item needs" : "items need"} review`}
+          </div>
+        </div>
       </div>
-      <button class="lock-button" type="button" on:click={handleManualLock} title="Lock vault">Lock</button>
+      <button class="lock-button" type="button" on:click={handleManualLock} title="Lock vault">
+        <svg aria-hidden="true" viewBox="0 0 24 24">
+          <rect x="5" y="10" width="14" height="10" rx="3"></rect>
+          <path d="M8.5 10V7.5a3.5 3.5 0 0 1 7 0V10"></path>
+        </svg>
+        <span class="lock-button-label">Lock vault</span>
+      </button>
     </div>
   </aside>
 
@@ -1214,10 +1542,10 @@
     {#if section === "settings"}
       <header class="workspace-header">
         <div>
-          <p class="eyebrow">Keeper Vault</p>
+          <p class="eyebrow">InvisPod</p>
           <h1>Settings</h1>
           <p class="header-copy">
-            Control backup exports and the everyday behavior of Keeper on this machine.
+            Control backup exports and the everyday behavior of InvisPod on this machine.
           </p>
         </div>
         <div class="header-pills">
@@ -1241,7 +1569,7 @@
               <label class="field-stack search-field">
                 <span>Search by password name, username, category, or group</span>
                 <div class="search-input-row">
-                  <input class="input" placeholder="Search Keeper" bind:value={mainSearchInput} />
+                  <input class="input" placeholder="Search InvisPod" bind:value={mainSearchInput} />
                   <button class="secondary-button" type="submit">Search</button>
                 </div>
               </label>
@@ -1305,7 +1633,7 @@
                               <span class="detail-label">Strength</span>
                               <div class="strength-row">
                                 <div class="strength-track">
-                                  <div class="strength-fill" style={`width:${item.strength}%`} />
+                                  <div class="strength-fill" style={`width:${item.strength}%`}></div>
                                 </div>
                                 <span>{item.strength}% {strengthLabel(item.strength)}</span>
                               </div>
@@ -1367,7 +1695,7 @@
 
             <label class="field-stack">
               <span>Password</span>
-              <input class="input" bind:value={entryPassword} placeholder="Paste or generate a password" />
+              <input class="input" type="password" autocomplete="off" bind:value={entryPassword} placeholder="Paste or generate a password" />
             </label>
 
             {#if settings.showStrengthFeedback && entryPassword}
@@ -1555,7 +1883,7 @@
 
                               <label class="field-stack">
                                 <span>Password</span>
-                                <input class="input" bind:value={entryPassword} placeholder="Paste or generate a password" />
+                                <input class="input" type="password" autocomplete="off" bind:value={entryPassword} placeholder="Paste or generate a password" />
                               </label>
 
                               {#if settings.showStrengthFeedback && entryPassword}
@@ -1654,7 +1982,7 @@
 
                               <label class="field-stack">
                                 <span>Password</span>
-                                <input class="input" bind:value={entryPassword} placeholder="Paste or generate a password" />
+                                <input class="input" type="password" autocomplete="off" bind:value={entryPassword} placeholder="Paste or generate a password" />
                               </label>
 
                               {#if settings.showStrengthFeedback && entryPassword}
@@ -1745,7 +2073,7 @@
 
                             <label class="field-stack">
                               <span>Password</span>
-                              <input class="input" bind:value={entryPassword} placeholder="Paste or generate a password" />
+                              <input class="input" type="password" autocomplete="off" bind:value={entryPassword} placeholder="Paste or generate a password" />
                             </label>
 
                             {#if settings.showStrengthFeedback && entryPassword}
@@ -1856,100 +2184,161 @@
     {:else}
       <div class="settings-layout">
         <section class="grid two-up">
-          <article class="panel">
-            <div class="panel-header">
-              <div>
-                <p class="eyebrow">Backup</p>
-                <h3>Export all vault data</h3>
-              </div>
-            </div>
-
-            <p class="settings-copy">
-              Export every password, every group, and your local settings into a readable JSON backup file.
-            </p>
-
-            <div class="settings-meta">
-              <div class="settings-stat">
-                <span class="metric-label">Passwords</span>
-                <strong>{items.length}</strong>
-              </div>
-              <div class="settings-stat">
-                <span class="metric-label">Groups</span>
-                <strong>{groups.length}</strong>
-              </div>
-              <div class="settings-stat">
-                <span class="metric-label">Format</span>
-                <strong>JSON</strong>
-              </div>
-            </div>
-
-            <label class="field-stack top-gap">
-              <span>Backup file prefix</span>
-              <input class="input" bind:value={settings.backupFilePrefix} placeholder="keeper-backup" />
-            </label>
-
-            <div class="button-row top-gap">
-              <button class="primary-button" type="button" on:click={exportBackup}>Export backup</button>
-              <button class="danger-button" type="button" on:click={resetAllData}>Restore starter data</button>
-            </div>
-
-            {#if backupFeedback}
-              <p class="feedback-line">{backupFeedback}</p>
-            {/if}
-          </article>
-
-          <article class="panel">
-            <div class="panel-header">
-              <div>
-                <p class="eyebrow">Behavior</p>
-                <h3>Basic settings</h3>
-              </div>
-            </div>
-
-            <div class="settings-list">
-              <label class="settings-toggle">
+          <div class="settings-column-stack">
+            <article class="panel">
+              <div class="panel-header">
                 <div>
-                  <div class="card-title">Auto-copy generated passwords</div>
-                  <div class="card-subtitle">Copy a newly generated password straight to the clipboard.</div>
+                  <p class="eyebrow">Backup</p>
+                  <h3>Export all vault data</h3>
                 </div>
-                <input type="checkbox" bind:checked={settings.autoCopyGeneratedPasswords} />
+              </div>
+
+              <p class="settings-copy">
+                Export every password, every group, and your portable settings into an encrypted InvisPod backup.
+              </p>
+
+              <div class="settings-meta">
+                <div class="settings-stat">
+                  <span class="metric-label">Passwords</span>
+                  <strong>{items.length}</strong>
+                </div>
+                <div class="settings-stat">
+                  <span class="metric-label">Groups</span>
+                  <strong>{groups.length}</strong>
+                </div>
+                <div class="settings-stat">
+                  <span class="metric-label">Format</span>
+                  <strong>Encrypted .kpbak</strong>
+                </div>
+              </div>
+
+              <label class="field-stack top-gap">
+                <span>Backup file prefix</span>
+                <input class="input" bind:value={settings.backupFilePrefix} placeholder="invispod-backup" />
               </label>
 
-              <label class="settings-toggle">
+              <div class="button-row top-gap">
+                <button class="primary-button" type="button" on:click={exportBackup}>Export backup</button>
+              </div>
+
+              {#if backupFeedback}
+                <p class="feedback-line">{backupFeedback}</p>
+              {/if}
+            </article>
+
+            <article class="panel">
+              <div class="panel-header">
                 <div>
-                  <div class="card-title">Confirm before delete</div>
-                  <div class="card-subtitle">Show a confirmation dialog before deleting passwords or groups.</div>
+                  <p class="eyebrow">Security</p>
+                  <h3>Change master password</h3>
                 </div>
-                <input type="checkbox" bind:checked={settings.confirmBeforeDelete} />
-              </label>
+              </div>
 
-              <label class="settings-toggle">
+              <p class="settings-copy">
+                Change the master password that encrypts and protects your local vault database.
+              </p>
+
+              <form class="settings-form" on:submit|preventDefault={handleChangePasswordSubmit}>
+                <label class="field-stack">
+                  <span>Current master password</span>
+                  <input class="input" type="password" bind:value={currentMasterPassword} disabled={changePasswordBusy} />
+                </label>
+
+                <label class="field-stack top-gap">
+                  <span>New master password</span>
+                  <input class="input" type="password" bind:value={newMasterPassword} disabled={changePasswordBusy} />
+                </label>
+
+                {#if newMasterPassword}
+                  <div class="feedback-card">
+                    <span class={`strength-pill ${statusFromStrength(strengthFromPassword(newMasterPassword))}`}>
+                      {strengthLabel(strengthFromPassword(newMasterPassword))}
+                    </span>
+                    <span>{strengthFromPassword(newMasterPassword)}% strength for your new master password.</span>
+                  </div>
+                {/if}
+
+                <label class="field-stack top-gap">
+                  <span>Confirm new password</span>
+                  <input class="input" type="password" bind:value={confirmNewMasterPassword} disabled={changePasswordBusy} />
+                </label>
+
+                {#if changePasswordError}
+                  <p class="lock-error top-gap">{changePasswordError}</p>
+                {/if}
+
+                {#if changePasswordSuccess}
+                  <p class="feedback-line success-line top-gap">{changePasswordSuccess}</p>
+                {/if}
+
+                <div class="button-row top-gap">
+                  <button class="primary-button" type="submit" disabled={changePasswordBusy}>
+                    {changePasswordBusy ? "Updating master password…" : "Update master password"}
+                  </button>
+                  {#if changePasswordBusy}
+                    <button class="secondary-button" type="button" on:click={cancelSecurityOperation}>
+                      Cancel operation
+                    </button>
+                  {/if}
+                </div>
+              </form>
+            </article>
+          </div>
+
+          <div class="settings-column-stack">
+            <article class="panel">
+              <div class="panel-header">
                 <div>
-                  <div class="card-title">Reveal selected passwords by default</div>
-                  <div class="card-subtitle">Open the selected password already revealed in the preview panel.</div>
+                  <p class="eyebrow">Behavior</p>
+                  <h3>Basic settings</h3>
                 </div>
-                <input type="checkbox" bind:checked={settings.revealSelectedPasswordsByDefault} />
-              </label>
+              </div>
 
-              <label class="settings-toggle">
-                <div>
-                  <div class="card-title">Show strength feedback</div>
-                  <div class="card-subtitle">Display strength hints for generated and edited passwords.</div>
-                </div>
-                <input type="checkbox" bind:checked={settings.showStrengthFeedback} />
-              </label>
+              <div class="settings-list">
+                <label class="settings-toggle">
+                  <div>
+                    <div class="card-title">Auto-copy generated passwords</div>
+                    <div class="card-subtitle">Copy a newly generated password straight to the clipboard.</div>
+                  </div>
+                  <input type="checkbox" bind:checked={settings.autoCopyGeneratedPasswords} />
+                </label>
 
-              <label class="field-stack">
-                <span>Default generator length</span>
-                <input class="input" type="number" min="12" max="64" bind:value={settings.defaultGeneratorLength} />
-              </label>
+                <label class="settings-toggle">
+                  <div>
+                    <div class="card-title">Confirm before delete</div>
+                    <div class="card-subtitle">Show a confirmation dialog before deleting passwords or groups.</div>
+                  </div>
+                  <input type="checkbox" bind:checked={settings.confirmBeforeDelete} />
+                </label>
 
-              <label class="field-stack">
-                <span>Auto-lock after (minutes, 0 = disabled)</span>
-                <input class="input" type="number" min="0" max="120" bind:value={settings.autoLockMinutes} />
-              </label>
-            </div>
-          </article>
+                <label class="settings-toggle">
+                  <div>
+                    <div class="card-title">Reveal selected passwords by default</div>
+                    <div class="card-subtitle">Open the selected password already revealed in the preview panel.</div>
+                  </div>
+                  <input type="checkbox" bind:checked={settings.revealSelectedPasswordsByDefault} />
+                </label>
+
+                <label class="settings-toggle">
+                  <div>
+                    <div class="card-title">Show strength feedback</div>
+                    <div class="card-subtitle">Display strength hints for generated and edited passwords.</div>
+                  </div>
+                  <input type="checkbox" bind:checked={settings.showStrengthFeedback} />
+                </label>
+
+                <label class="field-stack">
+                  <span>Default generator length</span>
+                  <input class="input" type="number" min="12" max="64" bind:value={settings.defaultGeneratorLength} />
+                </label>
+
+                <label class="field-stack">
+                  <span>Auto-lock after (minutes, 0 = disabled)</span>
+                  <input class="input" type="number" min="0" max="120" bind:value={settings.autoLockMinutes} />
+                </label>
+              </div>
+            </article>
+          </div>
         </section>
       </div>
     {/if}
@@ -1963,7 +2352,7 @@
       <p class="eyebrow">Confirm Delete</p>
       <h3 id="delete-password-title">Delete "{pendingDeletePassword.name}"?</h3>
       <p class="confirm-copy">
-        This password entry will be permanently removed from Keeper. This action cannot be undone.
+        This password entry will be permanently removed from InvisPod. This action cannot be undone.
       </p>
       <div class="button-row top-gap">
         <button class="danger-button" type="button" on:click={confirmDeletePassword}>Delete password</button>

@@ -1,0 +1,12 @@
+{
+  "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
+  "productName": "InvisPod",
+  "identifier": "com.frankwong.keeper",
+  "bundle": {
+    "active": true,
+    "targets": ["app"],
+    "category": "Utility",
+    "shortDescription": "InvisPod is a private, offline password vault for macOS.",
+    "longDescription": "InvisPod keeps credentials encrypted on this Mac without an account or cloud service. This direct edition preserves the original com.frankwong.keeper data location for safe upgrades."
+  }
+}

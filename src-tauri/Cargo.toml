@@ -1,15 +1,18 @@
 [package]
-name = "keeper"
-version = "0.1.0"
-description = "Keeper is a private desktop password vault"
+name = "invispod"
+version = "0.1.2"
+description = "InvisPod is a private, offline desktop password vault"
 authors = ["Frank Wong"]
 edition = "2021"
+rust-version = "1.93"
 
 [build-dependencies]
-tauri-build = { version = "2", features = [] }
+tauri-build = { version = "=2.6.3", features = [] }
+cc = "1.2"
 
 [dependencies]
-tauri = { version = "2", features = [] }
+tauri = { version = "=2.11.5", features = [] }
+tauri-plugin-clipboard-manager = "=2.3.2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 argon2 = "0.5"
@@ -17,6 +20,11 @@ aes-gcm = "0.10"
 rand = "0.8"
 zeroize = { version = "1.7", features = ["derive"] }
 base64 = "0.22"
+subtle = "2.6"
+tokio = { version = "1.49", features = ["macros", "rt", "sync", "time"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
 
 [features]
 custom-protocol = ["tauri/custom-protocol"]

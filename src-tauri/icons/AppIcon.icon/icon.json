@@ -1,0 +1,25 @@
+{
+  "fill-specializations": [
+    { "value": { "solid": "display-p3:1.00000,1.00000,1.00000,1.00000" } },
+    { "appearance": "dark", "value": { "solid": "display-p3:1.00000,1.00000,1.00000,1.00000" } },
+    { "appearance": "tinted", "value": "system-light" }
+  ],
+  "groups": [
+    {
+      "name": "Vanishing Pod",
+      "layers": [
+        {
+          "name": "InvisPod mark",
+          "image-name": "mark.png",
+          "position": { "scale": 1.0, "translation-in-points": [0, 0] }
+        }
+      ],
+      "lighting": "combined",
+      "shadow": { "kind": "neutral", "opacity": 0.14 }
+    }
+  ],
+  "supported-platforms": {
+    "circles": [],
+    "squares": "shared"
+  }
+}

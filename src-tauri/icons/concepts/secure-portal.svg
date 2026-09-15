@@ -1,0 +1,36 @@
+<svg width="1024" height="1024" viewBox="0 0 1024 1024" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="bg" x1="88" y1="88" x2="936" y2="936" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#0A3262"/>
+      <stop offset="0.5" stop-color="#0B1240"/>
+      <stop offset="1" stop-color="#17092E"/>
+    </linearGradient>
+    <radialGradient id="portal" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(512 500) rotate(90) scale(372)">
+      <stop offset="0.5" stop-color="#21E6FF" stop-opacity="0.08"/>
+      <stop offset="0.76" stop-color="#5C58FF" stop-opacity="0.4"/>
+      <stop offset="1" stop-color="#9A4DFF" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="frame" x1="310" y1="256" x2="716" y2="756" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#84F7FF"/>
+      <stop offset="0.48" stop-color="#22D3F5"/>
+      <stop offset="1" stop-color="#9C61FF"/>
+    </linearGradient>
+    <linearGradient id="doorL" x1="350" y1="360" x2="512" y2="700" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#1CCFF1"/>
+      <stop offset="1" stop-color="#1252A8"/>
+    </linearGradient>
+    <linearGradient id="doorR" x1="676" y1="350" x2="512" y2="706" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#9866FF"/>
+      <stop offset="1" stop-color="#3B2C9A"/>
+    </linearGradient>
+  </defs>
+  <rect width="1024" height="1024" fill="url(#bg)"/>
+  <circle cx="512" cy="500" r="372" fill="url(#portal)"/>
+  <path fill-rule="evenodd" clip-rule="evenodd" d="M512 180L812 480L512 820L212 480L512 180ZM512 294L700 482L512 694L324 482L512 294Z" fill="url(#frame)"/>
+  <path d="M512 294L324 482L512 694V294Z" fill="url(#doorL)"/>
+  <path d="M512 294L700 482L512 694V294Z" fill="url(#doorR)"/>
+  <path d="M512 366L618 480L512 606L406 480L512 366Z" fill="#071029" stroke="#C3FBFF" stroke-width="10"/>
+  <circle cx="512" cy="474" r="34" fill="#ECFEFF"/>
+  <path d="M492 503H532L550 576H474L492 503Z" fill="#78F3FF"/>
+  <path d="M512 220L512 266M512 736L512 782M256 478H302M722 478H768" stroke="#E9FDFF" stroke-width="16" stroke-linecap="round"/>
+</svg>
