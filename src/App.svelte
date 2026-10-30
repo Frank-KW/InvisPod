@@ -4,12 +4,15 @@
   import { listen } from "@tauri-apps/api/event";
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { clear as clearClipboard, readText, writeText } from "@tauri-apps/plugin-clipboard-manager";
+  import { openUrl } from "@tauri-apps/plugin-opener";
   import { zxcvbn, zxcvbnOptions } from "@zxcvbn-ts/core";
   import * as zxcvbnCommonPackage from "@zxcvbn-ts/language-common";
   import LifecycleShield from "./lib/LifecycleShield.svelte";
   import LockScreen from "./lib/LockScreen.svelte";
   import SecurityCurtain from "./lib/SecurityCurtain.svelte";
+  import BrandMark from "./lib/BrandMark.svelte";
   import { detectBackupKind, type BackupKind } from "./lib/backupFormat";
+  import { matchesReviewFilter, needsReview, sortReviewItems, type ReviewFilter } from "./lib/review";
   import { VaultSaveQueue, type SavePhase, type SaveState } from "./lib/vaultSaveQueue";
 
   zxcvbnOptions.setOptions({
@@ -18,7 +21,7 @@
   });
 
   type Status = "ok" | "watch" | "alert";
-  type Section = "main" | "passwords" | "groups" | "settings";
+  type Section = "main" | "passwords" | "review" | "groups" | "settings";
   type SortKey = "created-desc" | "created-asc" | "updated-desc" | "name-asc" | "strength-desc" | "category-asc";
   type GroupMode = "flat" | "grouped";
   type GeneratorMode = "with-symbols" | "letters-numbers";
@@ -44,6 +47,8 @@
     updatedAt: string;
     strength: number;
     status: Status;
+    passwordRevision: number;
+    reviewedPasswordRevision: number | null;
   };
 
   type AppSettings = {
@@ -59,8 +64,15 @@
   // Preserve the original keys so upgrades keep each user's local preferences.
   const STORAGE_KEY_SETTINGS = "keeper.settings.v1";
   const STORAGE_KEY_SIDEBAR = "keeper.sidebar.collapsed";
-  const VAULT_PAYLOAD_VERSION = 3;
+  // The pre-rebrand default; treat it as unset so it follows the current default.
+  const LEGACY_BACKUP_FILE_PREFIX = "keeper-backup";
+  const VAULT_PAYLOAD_VERSION = 4;
+  const MAX_PASSWORD_REVISION = 0xffffffff;
   const MAX_BACKUP_FILE_BYTES = 16 * 1024 * 1024;
+  const APP_VERSION = "0.2.0";
+  const PRIVACY_POLICY_URL = "https://frank-kw.github.io/InvisPod/privacy/";
+  const SUPPORT_URL = "https://frank-kw.github.io/InvisPod/support/";
+  const SUPPORT_EMAIL_URL = "mailto:frank.wong@cambtic.com";
   const symbols = "!@#$%^&*-_=+?";
 
   const initialGroups: VaultGroup[] = [];
@@ -192,7 +204,14 @@
       Number.isInteger(item.strength) &&
       item.strength >= 0 &&
       item.strength <= 100 &&
-      (item.status === "ok" || item.status === "watch" || item.status === "alert")
+      (item.status === "ok" || item.status === "watch" || item.status === "alert") &&
+      Number.isSafeInteger(item.passwordRevision) &&
+      item.passwordRevision >= 0 &&
+      item.passwordRevision <= MAX_PASSWORD_REVISION &&
+      (item.reviewedPasswordRevision === null ||
+        (Number.isSafeInteger(item.reviewedPasswordRevision) &&
+          item.reviewedPasswordRevision >= 0 &&
+          item.reviewedPasswordRevision <= item.passwordRevision))
     );
   };
 
@@ -241,7 +260,9 @@
       showStrengthFeedback:
         candidate.showStrengthFeedback === undefined ? initialSettings.showStrengthFeedback : Boolean(candidate.showStrengthFeedback),
       backupFilePrefix:
-        typeof candidate.backupFilePrefix === "string" && candidate.backupFilePrefix.trim()
+        typeof candidate.backupFilePrefix === "string" &&
+        candidate.backupFilePrefix.trim() &&
+        candidate.backupFilePrefix.trim() !== LEGACY_BACKUP_FILE_PREFIX
           ? candidate.backupFilePrefix.trim()
           : initialSettings.backupFilePrefix,
       autoLockMinutes:
@@ -251,21 +272,31 @@
     };
   };
 
-  let section: Section = "main";
+  let section: Section = "passwords";
   let items = cloneItems();
   let groups = cloneGroups();
   let settings = cloneSettings();
   let hasHydrated = false;
   let sidebarCollapsed = false;
+  let workspaceElement: HTMLElement | null = null;
   let passwordTableWrap: HTMLDivElement | null = null;
   let showPasswordTableOverflowHint = false;
 
   let activeItemId = "";
   let revealPassword = false;
   let managementSearch = "";
-  let mainSearchInput = "";
-  let mainSearchQuery = "";
-  let hasMainSearch = false;
+  let reviewSearch = "";
+  let reviewFilter: ReviewFilter = "all";
+  let reviewItemId = "";
+  let reviewRevealPassword = false;
+  let reviewFeedback = "";
+  let pendingReviewAcceptanceId: string | null = null;
+  let reviewItemHeading: HTMLElement | null = null;
+  let acceptRiskButton: HTMLButtonElement | null = null;
+  let reviewDialogCancelButton: HTMLButtonElement | null = null;
+  let reviewItems: VaultItem[] = [];
+  let reviewVisibleItems: VaultItem[] = [];
+  let currentReviewItem: VaultItem | null = null;
   let sortKey: SortKey = "created-desc";
   let groupMode: GroupMode = "flat";
 
@@ -317,6 +348,7 @@
   let lockBlockedMessage = "";
   let lockRecoveryBusy = false;
   let clipboardClearTimer: ReturnType<typeof setTimeout> | null = null;
+  let externalLinkError = "";
   let ownedClipboardValue = "";
   let idleTimer: ReturnType<typeof setTimeout> | null = null;
   let activityHandler: ((event: Event) => void) | null = null;
@@ -365,57 +397,98 @@
     loadEditorFromItem(item);
   };
 
+  const beginReviewEdit = (item: VaultItem) => {
+    loadEditorFromItem(item);
+    reviewRevealPassword = false;
+    reviewFeedback = "";
+  };
+
+  const closeReviewEditor = () => {
+    resetEditor();
+    reviewRevealPassword = false;
+  };
+
+  const focusCurrentReviewItem = async () => {
+    await tick();
+    reviewItemHeading?.focus();
+  };
+
   const setSection = (next: Section) => {
     section = next;
     revealPassword = settings.revealSelectedPasswordsByDefault;
+    reviewRevealPassword = false;
+    reviewFeedback = "";
+    if (next !== "review" && editorItemId) resetEditor();
+    tick().then(() => {
+      if (workspaceElement) workspaceElement.scrollTop = 0;
+    });
+  };
+
+  const openReview = () => {
+    setSection("review");
+    if (!reviewItems.some((item) => item.id === reviewItemId)) {
+      reviewItemId = reviewItems[0]?.id ?? "";
+    }
+  };
+
+  const selectReviewItem = (itemId: string) => {
+    reviewItemId = itemId;
+    reviewRevealPassword = false;
+    reviewFeedback = "";
+    resetEditor();
+    void focusCurrentReviewItem();
+  };
+
+  const setReviewFilter = (filter: ReviewFilter) => {
+    reviewFilter = filter;
+    reviewItemId = "";
+    reviewRevealPassword = false;
+    reviewFeedback = "";
+    resetEditor();
+  };
+
+  const skipReviewItem = () => {
+    if (!currentReviewItem || reviewVisibleItems.length < 2) return;
+    const currentIndex = reviewVisibleItems.findIndex((item) => item.id === currentReviewItem?.id);
+    const next = reviewVisibleItems[(currentIndex + 1) % reviewVisibleItems.length];
+    selectReviewItem(next.id);
+  };
+
+  const requestAcceptReviewRisk = (itemId: string) => {
+    pendingReviewAcceptanceId = itemId;
+    tick().then(() => reviewDialogCancelButton?.focus());
+  };
+
+  const closeAcceptReviewDialog = async () => {
+    pendingReviewAcceptanceId = null;
+    await tick();
+    acceptRiskButton?.focus();
+  };
+
+  const confirmAcceptReviewRisk = () => {
+    if (!pendingReviewAcceptanceId) return;
+    const targetId = pendingReviewAcceptanceId;
+    const nextId = reviewItems.find((item) => item.id !== targetId)?.id ?? "";
+    items = items.map((item) =>
+      item.id === targetId
+        ? { ...item, reviewedPasswordRevision: item.passwordRevision }
+        : item
+    );
+    pendingReviewAcceptanceId = null;
+    reviewItemId = nextId;
+    reviewRevealPassword = false;
+    resetEditor();
+    void focusCurrentReviewItem();
+  };
+
+  const handleReviewDialogKeydown = (event: KeyboardEvent) => {
+    if (event.key !== "Escape" || !pendingReviewAcceptanceId) return;
+    event.preventDefault();
+    void closeAcceptReviewDialog();
   };
 
   const toggleSidebar = () => {
     sidebarCollapsed = !sidebarCollapsed;
-  };
-
-  const selectItem = (itemId: string) => {
-    activeItemId = itemId;
-    revealPassword = settings.revealSelectedPasswordsByDefault;
-  };
-
-  const runMainSearch = () => {
-    const term = mainSearchInput.trim();
-    mainSearchQuery = term;
-    hasMainSearch = term.length > 0;
-
-    if (!hasMainSearch) {
-      activeItemId = "";
-      revealPassword = settings.revealSelectedPasswordsByDefault;
-      return;
-    }
-
-    const nextResults = items.filter((item) => {
-      const lowerTerm = term.toLowerCase();
-      const groupName = getGroup(item.groupId)?.name.toLowerCase() ?? "";
-
-      return (
-        item.name.toLowerCase().includes(lowerTerm) ||
-        item.username.toLowerCase().includes(lowerTerm) ||
-        item.category.toLowerCase().includes(lowerTerm) ||
-        groupName.includes(lowerTerm)
-      );
-    });
-
-    if (!nextResults.some((item) => item.id === activeItemId)) {
-      activeItemId = "";
-      revealPassword = settings.revealSelectedPasswordsByDefault;
-    }
-  };
-
-  const toggleSearchResult = (itemId: string) => {
-    if (activeItemId === itemId) {
-      activeItemId = "";
-      revealPassword = settings.revealSelectedPasswordsByDefault;
-      return;
-    }
-
-    selectItem(itemId);
   };
 
   const updateItemGroup = (itemId: string, groupId: string) => {
@@ -455,23 +528,29 @@
     const now = new Date().toISOString();
     const strength = strengthFromPassword(password);
     const status = statusFromStrength(strength);
+    const wasReviewEdit = section === "review" && Boolean(editorItemId);
+    let savedItem: VaultItem | null = null;
 
     if (editorItemId) {
-      items = items.map((item) =>
-        item.id === editorItemId
-          ? {
-              ...item,
-              name,
-              username,
-              password,
-              category: entryCategory.trim() || "General",
-              groupId: entryGroupId || null,
-              updatedAt: now,
-              strength,
-              status
-            }
-          : item
-      );
+      items = items.map((item) => {
+        if (item.id !== editorItemId) return item;
+        const passwordChanged = item.password !== password;
+        const wrappedRevision = passwordChanged && item.passwordRevision >= MAX_PASSWORD_REVISION;
+        savedItem = {
+          ...item,
+          name,
+          username,
+          password,
+          category: entryCategory.trim() || "General",
+          groupId: entryGroupId || null,
+          updatedAt: now,
+          strength,
+          status,
+          passwordRevision: passwordChanged ? (wrappedRevision ? 1 : item.passwordRevision + 1) : item.passwordRevision,
+          reviewedPasswordRevision: wrappedRevision ? null : item.reviewedPasswordRevision
+        };
+        return savedItem;
+      });
       activeItemId = editorItemId;
     } else {
       const nextItem: VaultItem = {
@@ -484,15 +563,30 @@
         createdAt: now,
         updatedAt: now,
         strength,
-        status
+        status,
+        passwordRevision: 1,
+        reviewedPasswordRevision: null
       };
 
       items = [nextItem, ...items];
       activeItemId = nextItem.id;
+      savedItem = nextItem;
     }
 
     revealPassword = settings.revealSelectedPasswordsByDefault;
+    reviewRevealPassword = false;
     resetEditor();
+
+    if (wasReviewEdit && savedItem) {
+      if (!needsReview(savedItem)) {
+        reviewFeedback = "Password improved. This item no longer needs review.";
+        reviewItemId = reviewItems.find((item) => item.id !== savedItem?.id)?.id ?? "";
+      } else {
+        reviewFeedback = "Saved. This password still needs more improvement to reach Strong.";
+        reviewItemId = savedItem.id;
+      }
+      void focusCurrentReviewItem();
+    }
   };
 
   const deletePassword = (itemId: string) => {
@@ -508,6 +602,10 @@
     if (activeItemId === itemId) {
       activeItemId = "";
       revealPassword = settings.revealSelectedPasswordsByDefault;
+    }
+    if (reviewItemId === itemId) {
+      reviewItemId = "";
+      reviewRevealPassword = false;
     }
   };
 
@@ -669,7 +767,7 @@
       items?: unknown;
       settings?: unknown;
     };
-    if (parsed.version !== 2 && parsed.version !== VAULT_PAYLOAD_VERSION) {
+    if (parsed.version !== VAULT_PAYLOAD_VERSION) {
       throw new Error("This vault uses an unsupported payload version.");
     }
     if (!Array.isArray(parsed.groups) || !parsed.groups.every(isValidVaultGroup)) {
@@ -679,8 +777,7 @@
       throw new Error("This vault contains invalid password data.");
     }
     if (
-      (parsed.version === VAULT_PAYLOAD_VERSION && !isValidVaultSettings(parsed.settings)) ||
-      (parsed.version === 2 && parsed.settings !== undefined && !isValidVaultSettings(parsed.settings))
+      !isValidVaultSettings(parsed.settings)
     ) {
       throw new Error("This vault contains invalid settings.");
     }
@@ -697,9 +794,7 @@
 
     groups = parsed.groups.map((group) => ({ ...group }));
     items = parsed.items.map((item) => ({ ...item }));
-    if (parsed.settings !== undefined) {
-      settings = mergeSettings(parsed.settings);
-    }
+    settings = mergeSettings(parsed.settings);
   };
 
   const updateSaveState = (state: SaveState) => {
@@ -724,9 +819,12 @@
     activeItemId = "";
     revealPassword = false;
     managementSearch = "";
-    mainSearchInput = "";
-    mainSearchQuery = "";
-    hasMainSearch = false;
+    reviewSearch = "";
+    reviewFilter = "all";
+    reviewItemId = "";
+    reviewRevealPassword = false;
+    reviewFeedback = "";
+    pendingReviewAcceptanceId = null;
     resetEditor();
     cancelGroupRename();
     pendingPasswordDeleteId = null;
@@ -1149,6 +1247,15 @@
     }
   };
 
+  const openTrustedUrl = async (url: string) => {
+    externalLinkError = "";
+    try {
+      await openUrl(url);
+    } catch {
+      externalLinkError = "InvisPod could not open this link. Visit the Privacy or Support page from the project website.";
+    }
+  };
+
   const generatePassword = async () => {
     refreshGeneratedPassword();
 
@@ -1357,22 +1464,30 @@
   $: if (section === "passwords" && sortedItems.length && !sortedItems.some((item) => item.id === activeItemId)) {
     activeItemId = sortedItems[0].id;
   }
-  $: flaggedCount = items.filter((item) => item.status !== "ok").length;
+  $: reviewItems = sortReviewItems(items.filter(needsReview));
+  $: reviewVisibleItems = reviewItems.filter((item) => {
+    if (!matchesReviewFilter(item, reviewFilter)) return false;
+    const term = reviewSearch.trim().toLowerCase();
+    if (!term) return true;
+    const groupName = getGroup(item.groupId)?.name.toLowerCase() ?? "";
+    return (
+      item.name.toLowerCase().includes(term) ||
+      item.username.toLowerCase().includes(term) ||
+      item.category.toLowerCase().includes(term) ||
+      groupName.includes(term)
+    );
+  });
+  $: if (section === "review" && reviewVisibleItems.length && !reviewVisibleItems.some((item) => item.id === reviewItemId)) {
+    reviewItemId = reviewVisibleItems[0].id;
+  }
+  $: currentReviewItem = reviewVisibleItems.find((item) => item.id === reviewItemId) ?? null;
+  $: flaggedCount = reviewItems.length;
+  $: reviewedWeakCount = items.filter((item) => item.status !== "ok" && !needsReview(item)).length;
+  $: reviewProgress = flaggedCount === 0
+    ? 100
+    : Math.round((reviewedWeakCount / Math.max(1, reviewedWeakCount + flaggedCount)) * 100);
   $: totalGroups = groups.length;
   $: activeGroupCount = groups.filter((group) => items.some((item) => item.groupId === group.id)).length;
-  $: mainSearchResults = hasMainSearch
-    ? items.filter((item) => {
-        const term = mainSearchQuery.trim().toLowerCase();
-        const groupName = getGroup(item.groupId)?.name.toLowerCase() ?? "";
-
-        return (
-          item.name.toLowerCase().includes(term) ||
-          item.username.toLowerCase().includes(term) ||
-          item.category.toLowerCase().includes(term) ||
-          groupName.includes(term)
-        );
-      })
-    : [];
   $: groupedItems = groups.map((group) => ({
     group,
     items: sortedItems.filter((item) => item.groupId === group.id)
@@ -1382,15 +1497,44 @@
   $: editorStrength = entryPassword ? strengthFromPassword(entryPassword) : 0;
   $: pendingDeletePassword = pendingPasswordDeleteId ? items.find((item) => item.id === pendingPasswordDeleteId) ?? null : null;
   $: pendingDeleteGroup = pendingGroupDeleteId ? groups.find((group) => group.id === pendingGroupDeleteId) ?? null : null;
+  $: pendingReviewAcceptance = pendingReviewAcceptanceId
+    ? items.find((item) => item.id === pendingReviewAcceptanceId) ?? null
+    : null;
   $: if (hasHydrated, section, groupMode, sortedItems.length, editorItemId, sidebarCollapsed) {
     tick().then(() => updatePasswordTableOverflowHint());
   }
 </script>
 
+<header class="window-titlebar" data-tauri-drag-region>
+  <span class="window-title" data-tauri-drag-region>InvisPod</span>
+  {#if vaultStatus === "unlocked" && !lifecycleShielded && !lockBlockedMessage}
+    <div class={`save-indicator ${savePhase}`} role="status" aria-live="polite">
+      <span class="save-indicator-dot"></span>
+      <span>
+        {savePhase === "saved"
+          ? "Saved"
+          : savePhase === "saving"
+            ? "Saving…"
+            : savePhase === "unsaved"
+              ? "Unsaved changes"
+              : "Save failed"}
+      </span>
+      {#if savePhase === "failed"}
+        <button type="button" on:click={retrySave}>Retry</button>
+      {/if}
+    </div>
+  {/if}
+</header>
+
 {#if lifecycleShielded}
   <LifecycleShield />
 {:else if vaultStatus === "loading"}
-  <LockScreen loading />
+  <LockScreen
+    loading
+    {externalLinkError}
+    onOpenPrivacy={() => openTrustedUrl(PRIVACY_POLICY_URL)}
+    onOpenSupport={() => openTrustedUrl(SUPPORT_URL)}
+  />
 {:else if vaultStatus !== "unlocked"}
   <LockScreen
     {createMode}
@@ -1414,6 +1558,9 @@
     onReviewRestore={handleRestoreSubmit}
     onConfirmRestore={confirmRestore}
     onCancelRestore={cancelRestore}
+    {externalLinkError}
+    onOpenPrivacy={() => openTrustedUrl(PRIVACY_POLICY_URL)}
+    onOpenSupport={() => openTrustedUrl(SUPPORT_URL)}
   />
 {:else if lockBlockedMessage}
   <SecurityCurtain
@@ -1425,25 +1572,10 @@
   />
 {:else}
 <main class:sidebar-collapsed={sidebarCollapsed} class="shell">
-  <div class={`save-indicator ${savePhase}`} role="status" aria-live="polite">
-    <span class="save-indicator-dot"></span>
-    <span>
-      {savePhase === "saved"
-        ? "Saved"
-        : savePhase === "saving"
-          ? "Saving…"
-          : savePhase === "unsaved"
-            ? "Unsaved changes"
-            : "Save failed"}
-    </span>
-    {#if savePhase === "failed"}
-      <button type="button" on:click={retrySave}>Retry</button>
-    {/if}
-  </div>
   <aside class="sidebar">
     <div class="brand">
       <div class="brand-identity">
-        <div class="brand-mark">KV</div>
+        <BrandMark inverted />
         <div class="brand-copy">
           <div class="brand-name">InvisPod</div>
           <div class="brand-subtitle">Private vault</div>
@@ -1461,17 +1593,6 @@
     <div class="nav-section">
       <p class="nav-section-label">Vault</p>
       <nav class="nav" aria-label="Vault navigation">
-        <button type="button" class:active={section === "main"} on:click={() => setSection("main")} title="Overview">
-          <span class="nav-icon" aria-hidden="true">
-            <svg viewBox="0 0 24 24">
-              <rect x="3.5" y="3.5" width="7" height="7" rx="2"></rect>
-              <rect x="13.5" y="3.5" width="7" height="7" rx="2"></rect>
-              <rect x="3.5" y="13.5" width="7" height="7" rx="2"></rect>
-              <rect x="13.5" y="13.5" width="7" height="7" rx="2"></rect>
-            </svg>
-          </span>
-          <span class="nav-text">Overview</span>
-        </button>
         <button type="button" class:active={section === "passwords"} on:click={() => setSection("passwords")} title="Passwords">
           <span class="nav-icon" aria-hidden="true">
             <svg viewBox="0 0 24 24">
@@ -1484,6 +1605,16 @@
           <span class="nav-text">Passwords</span>
           <span class="badge">{items.length}</span>
         </button>
+        <button type="button" class:active={section === "main"} on:click={() => setSection("main")} title="Add New">
+          <span class="nav-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24">
+              <rect x="3.5" y="3.5" width="17" height="17" rx="5"></rect>
+              <path d="M12 8v8"></path>
+              <path d="M8 12h8"></path>
+            </svg>
+          </span>
+          <span class="nav-text">Add New</span>
+        </button>
         <button type="button" class:active={section === "groups"} on:click={() => setSection("groups")} title="Groups">
           <span class="nav-icon" aria-hidden="true">
             <svg viewBox="0 0 24 24">
@@ -1493,6 +1624,22 @@
           </span>
           <span class="nav-text">Groups</span>
           <span class="badge">{totalGroups}</span>
+        </button>
+        <button
+          type="button"
+          class:active={section === "review"}
+          on:click={openReview}
+          title="Review"
+          aria-label={`Review, ${flaggedCount} ${flaggedCount === 1 ? "item" : "items"} pending`}
+        >
+          <span class="nav-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24">
+              <path d="M12 3.5 19 6v5.2c0 4.5-2.8 7.6-7 9.3-4.2-1.7-7-4.8-7-9.3V6l7-2.5Z"></path>
+              <path d="m9.2 12.2 1.8 1.8 3.9-4"></path>
+            </svg>
+          </span>
+          <span class="nav-text">Review</span>
+          {#if flaggedCount > 0}<span class="badge attention-badge">{flaggedCount}</span>{/if}
         </button>
         <button type="button" class:active={section === "settings"} on:click={() => setSection("settings")} title="Settings">
           <span class="nav-icon" aria-hidden="true">
@@ -1510,8 +1657,8 @@
       </nav>
     </div>
 
-    <div class="sidebar-footer">
-      <div class="vault-status">
+    <div class="sidebar-footer" aria-label="Vault security">
+      <button class="vault-status" type="button" on:click={openReview} aria-label={`Open Review, ${flaggedCount} pending`}>
         <div class="profile-dot" aria-hidden="true">
           <svg viewBox="0 0 24 24">
             <path d="M12 3.5 19 6v5.2c0 4.5-2.8 7.6-7 9.3-4.2-1.7-7-4.8-7-9.3V6l7-2.5Z"></path>
@@ -1519,7 +1666,7 @@
           </svg>
         </div>
         <div class="footer-copy">
-          <div class="footer-name">Local vault</div>
+          <div class="footer-name">On-device vault</div>
           <div class:attention={flaggedCount > 0} class="footer-note">
             <span class="status-dot"></span>
             {flaggedCount === 0
@@ -1527,7 +1674,7 @@
               : `${flaggedCount} ${flaggedCount === 1 ? "item needs" : "items need"} review`}
           </div>
         </div>
-      </div>
+      </button>
       <button class="lock-button" type="button" on:click={handleManualLock} title="Lock vault">
         <svg aria-hidden="true" viewBox="0 0 24 24">
           <rect x="5" y="10" width="14" height="10" rx="3"></rect>
@@ -1538,7 +1685,7 @@
     </div>
   </aside>
 
-  <section class="workspace">
+  <section class="workspace" bind:this={workspaceElement}>
     {#if section === "settings"}
       <header class="workspace-header">
         <div>
@@ -1557,107 +1704,6 @@
 
     {#if section === "main"}
       <div class="main-layout">
-        <section class="grid">
-          <article class="panel">
-            <div class="panel-header compact">
-              <div>
-                <p class="eyebrow">Search</p>
-              </div>
-            </div>
-
-            <form class="search-form" on:submit|preventDefault={runMainSearch}>
-              <label class="field-stack search-field">
-                <span>Search by password name, username, category, or group</span>
-                <div class="search-input-row">
-                  <input class="input" placeholder="Search InvisPod" bind:value={mainSearchInput} />
-                  <button class="secondary-button" type="submit">Search</button>
-                </div>
-              </label>
-            </form>
-
-            {#if hasMainSearch}
-              <div class="card-list top-gap">
-                {#if mainSearchResults.length === 0}
-                  <div class="empty-state">No passwords match this search.</div>
-                {:else}
-                  {#each mainSearchResults as item}
-                    <article class="search-result-card" class:expanded={activeItemId === item.id}>
-                      <button class="search-result-trigger" type="button" on:click={() => toggleSearchResult(item.id)}>
-                        <div class="vault-card-top">
-                          <div>
-                            <div class="card-title">{item.name}</div>
-                            <div class="card-subtitle">{item.username}</div>
-                          </div>
-                          <span class={`state-pill ${item.status}`}>{item.status}</span>
-                        </div>
-                        <div class="vault-card-bottom">
-                          <span>{item.category}</span>
-                          <span>{getGroup(item.groupId)?.name ?? "Ungrouped"}</span>
-                        </div>
-                      </button>
-
-                      {#if activeItemId === item.id}
-                        <div class="search-result-preview">
-                          <div class="detail-card">
-                            <div class="detail-row">
-                              <span class="detail-label">Name</span>
-                              <span>{item.name}</span>
-                            </div>
-                            <div class="detail-row">
-                              <span class="detail-label">Username</span>
-                              <span>{item.username}</span>
-                            </div>
-                            <div class="detail-row">
-                              <span class="detail-label">Password</span>
-                              <div class="detail-password">
-                                <span>{revealPassword ? item.password : mask(item.password)}</span>
-                                <div class="button-row compact">
-                                  <button class="secondary-button small" type="button" on:click={() => (revealPassword = !revealPassword)}>
-                                    {revealPassword ? "Hide" : "Reveal"}
-                                  </button>
-                                  <button class="secondary-button small" type="button" on:click={() => copyText(item.password, "copy")}>
-                                    Copy
-                                  </button>
-                                </div>
-                              </div>
-                            </div>
-                            <div class="detail-row">
-                              <span class="detail-label">Group</span>
-                              <span>{getGroup(item.groupId)?.name ?? "Ungrouped"}</span>
-                            </div>
-                            <div class="detail-row">
-                              <span class="detail-label">Created</span>
-                              <span>{formatDateTime(item.createdAt)}</span>
-                            </div>
-                            <div class="detail-row">
-                              <span class="detail-label">Strength</span>
-                              <div class="strength-row">
-                                <div class="strength-track">
-                                  <div class="strength-fill" style={`width:${item.strength}%`}></div>
-                                </div>
-                                <span>{item.strength}% {strengthLabel(item.strength)}</span>
-                              </div>
-                            </div>
-                          </div>
-
-                          <div class="button-row top-gap">
-                            <button class="secondary-button" type="button" on:click={() => beginEditPassword(item)}>Edit</button>
-                            <button class="danger-button" type="button" on:click={() => requestDeletePassword(item.id)}>Delete</button>
-                          </div>
-
-                          {#if copyFeedback}
-                            <p class="feedback-line">{copyFeedback}</p>
-                          {/if}
-                        </div>
-                      {/if}
-                    </article>
-                  {/each}
-                {/if}
-              </div>
-            {/if}
-          </article>
-        </section>
-
         <section class="grid two-up">
           <article class="panel">
             <div class="panel-header compact">
@@ -1757,11 +1803,204 @@
           </article>
         </section>
       </div>
+    {:else if section === "review"}
+      <div class="review-layout">
+        <section class="review-topbar">
+          <div class="review-heading">
+            <p class="eyebrow">Vault checkup</p>
+            <h2>Review</h2>
+            <p>Review passwords that deserve a second look—privately, on this Mac.</p>
+          </div>
+          <div class="review-progress-card" aria-label={`${reviewProgress}% of current weak and fair passwords reviewed`}>
+            <div class="review-progress-copy">
+              <span>{flaggedCount === 0 ? "Queue complete" : `${flaggedCount} remaining`}</span>
+              <strong>{reviewProgress}%</strong>
+            </div>
+            <div class="review-progress-track" aria-hidden="true">
+              <span style={`width: ${reviewProgress}%`}></span>
+            </div>
+          </div>
+        </section>
+
+        {#if reviewItems.length === 0}
+          <section class="review-complete">
+            <div class="review-complete-mark" aria-hidden="true">
+              <svg viewBox="0 0 24 24">
+                <path d="M12 3.5 19 6v5.2c0 4.5-2.8 7.6-7 9.3-4.2-1.7-7-4.8-7-9.3V6l7-2.5Z"></path>
+                <path d="m9.2 12.2 1.8 1.8 3.9-4"></path>
+              </svg>
+            </div>
+            <p class="eyebrow">Quiet vault</p>
+            <h3 tabindex="-1" bind:this={reviewItemHeading}>Review complete</h3>
+            <p>No passwords currently need your attention.</p>
+            <div class="button-row">
+              <button class="primary-button" type="button" on:click={() => setSection("main")}>Add new password</button>
+              <button class="secondary-button" type="button" on:click={() => setSection("passwords")}>Open all passwords</button>
+            </div>
+          </section>
+        {:else}
+          <section class="review-controls" aria-label="Review filters">
+            <div class="review-filter-row" role="group" aria-label="Risk filter">
+              <button aria-pressed={reviewFilter === "all"} class:active={reviewFilter === "all"} type="button" on:click={() => setReviewFilter("all")}>All <span>{reviewItems.length}</span></button>
+              <button aria-pressed={reviewFilter === "weak"} class:active={reviewFilter === "weak"} type="button" on:click={() => setReviewFilter("weak")}>Weak <span>{reviewItems.filter((item) => item.status === "alert").length}</span></button>
+              <button aria-pressed={reviewFilter === "fair"} class:active={reviewFilter === "fair"} type="button" on:click={() => setReviewFilter("fair")}>Fair <span>{reviewItems.filter((item) => item.status === "watch").length}</span></button>
+            </div>
+            <label class="review-search">
+              <span class="sr-only">Search review queue</span>
+              <input
+                class="input"
+                bind:value={reviewSearch}
+                on:input={closeReviewEditor}
+                placeholder="Search name, username, category, or group"
+              />
+            </label>
+          </section>
+
+          {#if reviewVisibleItems.length === 0}
+            <section class="empty-state review-empty">
+              <h3>No matching review items</h3>
+              <p>Try another filter or clear the search.</p>
+              <button class="secondary-button" type="button" on:click={() => { reviewSearch = ""; setReviewFilter("all"); }}>Show all pending items</button>
+            </section>
+          {:else}
+            <section class="review-workspace">
+              <aside class="review-queue" aria-label="Review queue">
+                <div class="review-queue-label">Review queue</div>
+                <div class="review-queue-list">
+                  {#each reviewVisibleItems as item}
+                    <button
+                      class:active={currentReviewItem?.id === item.id}
+                      class={`review-queue-item ${item.status}`}
+                      type="button"
+                      on:click={() => selectReviewItem(item.id)}
+                      aria-current={currentReviewItem?.id === item.id ? "true" : undefined}
+                    >
+                      <span class="review-risk-dot" aria-hidden="true"></span>
+                      <span class="review-queue-copy">
+                        <strong>{item.name}</strong>
+                        <span>{item.username}</span>
+                      </span>
+                      <span class={`strength-pill ${item.status}`}>{item.strength}%</span>
+                    </button>
+                  {/each}
+                </div>
+              </aside>
+
+              {#if currentReviewItem}
+                <article class="review-detail">
+                  <div class="review-detail-heading">
+                    <div>
+                      <p class="eyebrow">Current item</p>
+                      <h3 tabindex="-1" bind:this={reviewItemHeading}>{currentReviewItem.name}</h3>
+                      <p>{currentReviewItem.username}</p>
+                    </div>
+                    <div class={`review-severity ${currentReviewItem.status}`}>
+                      <span>{currentReviewItem.status === "alert" ? "Weak password" : "Fair password"}</span>
+                      <strong>{currentReviewItem.strength}%</strong>
+                    </div>
+                  </div>
+
+                  <div class={`review-reason ${currentReviewItem.status}`}>
+                    <span class="review-reason-icon" aria-hidden="true">!</span>
+                    <div>
+                      <strong>Why it is here</strong>
+                      <p>Password strength is below Strong. InvisPod checks this locally and does not send the password anywhere.</p>
+                    </div>
+                  </div>
+
+                  {#if editorItemId === currentReviewItem.id}
+                    <div class="review-editor">
+                      <div class="form-grid">
+                        <label class="field-stack">
+                          <span>Name</span>
+                          <input class="input" bind:value={entryName} />
+                        </label>
+                        <label class="field-stack">
+                          <span>Username</span>
+                          <input class="input" bind:value={entryUsername} />
+                        </label>
+                        <label class="field-stack">
+                          <span>Category</span>
+                          <input class="input" bind:value={entryCategory} />
+                        </label>
+                        <label class="field-stack">
+                          <span>Group</span>
+                          <select class="input" bind:value={entryGroupId}>
+                            <option value="">Ungrouped</option>
+                            {#each groups as group}<option value={group.id}>{group.name}</option>{/each}
+                          </select>
+                        </label>
+                      </div>
+                      <label class="field-stack">
+                        <span>Password</span>
+                        <input class="input" type="password" autocomplete="off" bind:value={entryPassword} />
+                      </label>
+                      {#if entryPassword}
+                        <div class="feedback-card">
+                          <span class={`strength-pill ${statusFromStrength(editorStrength)}`}>{strengthLabel(editorStrength)}</span>
+                          <span>{editorStrength}% strength score for this password.</span>
+                        </div>
+                      {/if}
+                      <div class="review-generator">
+                        <label class="field-stack">
+                          <span>Generator length</span>
+                          <input class="input" type="number" min="12" max="64" bind:value={generatorLength} />
+                        </label>
+                        <button class="secondary-button" type="button" on:click={generatePassword}>Generate</button>
+                        <button class="secondary-button" type="button" on:click={useGeneratedPassword}>Use generated</button>
+                      </div>
+                      <div class="generated-box review-generated"><code>{generatedPassword}</code></div>
+                      <div class="button-row top-gap">
+                        <button class="primary-button" type="button" on:click={savePassword}>Save improvement</button>
+                        <button class="secondary-button" type="button" on:click={closeReviewEditor}>Cancel</button>
+                      </div>
+                    </div>
+                  {:else}
+                    <dl class="review-facts">
+                      <div>
+                        <dt>Password</dt>
+                        <dd class="review-password-value">
+                          <code>{reviewRevealPassword ? currentReviewItem.password : mask(currentReviewItem.password)}</code>
+                          <span class="button-row compact">
+                            <button class="secondary-button small" type="button" on:click={() => (reviewRevealPassword = !reviewRevealPassword)}>
+                              {reviewRevealPassword ? "Hide" : "Reveal"}
+                            </button>
+                            <button class="secondary-button small" type="button" on:click={() => copyText(currentReviewItem.password, "copy")}>Copy</button>
+                          </span>
+                        </dd>
+                      </div>
+                      <div><dt>Category</dt><dd>{currentReviewItem.category}</dd></div>
+                      <div><dt>Group</dt><dd>{getGroup(currentReviewItem.groupId)?.name ?? "Ungrouped"}</dd></div>
+                      <div><dt>Updated</dt><dd>{formatDate(currentReviewItem.updatedAt)}</dd></div>
+                    </dl>
+
+                    <div class="review-actions">
+                      <button class="primary-button" type="button" on:click={() => beginReviewEdit(currentReviewItem)}>Improve password</button>
+                      <button
+                        class="secondary-button accept-risk-button"
+                        bind:this={acceptRiskButton}
+                        type="button"
+                        on:click={() => requestAcceptReviewRisk(currentReviewItem.id)}
+                      >Accept current risk</button>
+                      <button class="review-skip-button" type="button" on:click={skipReviewItem} disabled={reviewVisibleItems.length < 2}>Skip for now</button>
+                    </div>
+                  {/if}
+
+                  {#if reviewFeedback}<p class="feedback-line review-feedback" role="status">{reviewFeedback}</p>{/if}
+                  {#if copyFeedback}<p class="feedback-line review-feedback" role="status">{copyFeedback}</p>{/if}
+                </article>
+              {/if}
+            </section>
+          {/if}
+        {/if}
+      </div>
     {:else if section === "passwords"}
       <div class="passwords-layout">
         <section class="management-topbar">
           <div class="management-heading">
+            <p class="eyebrow">Your private index</p>
             <h2>Passwords</h2>
+            <p>Find, sort, and update every credential in one place.</p>
           </div>
           <div class="management-pills">
             <span>{sortedItems.length} visible</span>
@@ -1800,18 +2039,19 @@
           <article class="panel wide-panel password-list-panel">
             <div class="panel-header">
               <div>
-                <h3>{groupMode === "flat" ? "Table view" : "Grouped view"}</h3>
+                <h3>{groupMode === "flat" ? "All Items" : "Grouped view"}</h3>
               </div>
               <span class="header-chip">{sortedItems.length} visible</span>
             </div>
 
             {#if groupMode === "flat"}
-              <div
-                bind:this={passwordTableWrap}
-                class="table-wrap"
-                on:scroll={updatePasswordTableOverflowHint}
-              >
-                <table class="vault-table">
+              <div class="table-scroll-frame">
+                <div
+                  bind:this={passwordTableWrap}
+                  class="table-wrap"
+                  on:scroll={updatePasswordTableOverflowHint}
+                >
+                  <table class="vault-table">
                   <thead>
                     <tr>
                       <th>Name</th>
@@ -1826,9 +2066,9 @@
                   <tbody>
                     {#each sortedItems as item}
                       <tr>
-                        <td><div class="table-name">{item.name}</div></td>
-                        <td>{item.username}</td>
-                        <td>{item.category}</td>
+                        <td><div class="table-cell-copy table-name" title={item.name}>{item.name}</div></td>
+                        <td><div class="table-cell-copy" title={item.username}>{item.username}</div></td>
+                        <td><div class="table-cell-copy" title={item.category}>{item.category}</div></td>
                         <td>
                           <select class="table-select" value={item.groupId ?? ""} on:change={(event) => updateItemGroupFromEvent(item.id, event)}>
                             <option value="">Ungrouped</option>
@@ -1903,7 +2143,8 @@
                       {/if}
                     {/each}
                   </tbody>
-                </table>
+                  </table>
+                </div>
                 {#if showPasswordTableOverflowHint}
                   <div aria-hidden="true" class="table-overflow-hint">
                     <span class="table-overflow-hint-glyph">&gt;</span>
@@ -2106,7 +2347,9 @@
       <div class="groups-layout">
         <section class="groups-topbar">
           <div class="groups-heading">
+            <p class="eyebrow">Shape your vault</p>
             <h2>Groups</h2>
+            <p>Give every password a clear, quiet place to live.</p>
           </div>
           <div class="management-pills">
             <span>{items.length} passwords</span>
@@ -2338,12 +2581,99 @@
                 </label>
               </div>
             </article>
+
+            <article class="panel privacy-support-panel">
+              <div class="panel-header">
+                <div>
+                  <p class="eyebrow">Privacy &amp; support</p>
+                  <h3>Local means local</h3>
+                </div>
+                <span class="privacy-zero-chip"><span aria-hidden="true"></span>No data collected</span>
+              </div>
+
+              <p class="settings-copy">
+                InvisPod has no account, analytics, advertising, or cloud service. Your vault stays encrypted on this Mac unless you explicitly export a backup.
+              </p>
+
+              <div class="privacy-facts" aria-label="InvisPod privacy summary">
+                <div>
+                  <span class="privacy-fact-index">01</span>
+                  <div>
+                    <strong>On-device vault</strong>
+                    <span>Credentials and review status stay inside your encrypted local vault.</span>
+                  </div>
+                </div>
+                <div>
+                  <span class="privacy-fact-index">02</span>
+                  <div>
+                    <strong>User-controlled files</strong>
+                    <span>Import and export happen only when you choose a file or destination.</span>
+                  </div>
+                </div>
+                <div>
+                  <span class="privacy-fact-index">03</span>
+                  <div>
+                    <strong>Clipboard care</strong>
+                    <span>Copied passwords are cleared after expiry only if the clipboard still contains that value.</span>
+                  </div>
+                </div>
+              </div>
+
+              <div class="privacy-link-list">
+                <button type="button" on:click={() => openTrustedUrl(PRIVACY_POLICY_URL)}>
+                  <span>
+                    <strong>Privacy Policy</strong>
+                    <small>How InvisPod handles local vault data</small>
+                  </span>
+                  <span aria-hidden="true">↗</span>
+                </button>
+                <button type="button" on:click={() => openTrustedUrl(SUPPORT_URL)}>
+                  <span>
+                    <strong>Support &amp; data deletion</strong>
+                    <small>Help, contact details, and removal steps</small>
+                  </span>
+                  <span aria-hidden="true">↗</span>
+                </button>
+                <button type="button" on:click={() => openTrustedUrl(SUPPORT_EMAIL_URL)}>
+                  <span>
+                    <strong>Email support</strong>
+                    <small>frank.wong@cambtic.com</small>
+                  </span>
+                  <span aria-hidden="true">↗</span>
+                </button>
+              </div>
+
+              {#if externalLinkError}
+                <p class="lock-error top-gap" role="alert">{externalLinkError}</p>
+              {/if}
+
+              <div class="privacy-operator">
+                <span>InvisPod {APP_VERSION} · Apache License 2.0</span>
+                <span>Cambridge Technology Innovation Centre</span>
+              </div>
+            </article>
           </div>
         </section>
       </div>
     {/if}
   </section>
 </main>
+{/if}
+
+{#if pendingReviewAcceptance}
+  <div class="confirm-overlay">
+    <div aria-labelledby="accept-risk-title" aria-modal="true" class="confirm-dialog" role="dialog" tabindex="-1" on:keydown={handleReviewDialogKeydown}>
+      <p class="eyebrow">Accept current risk</p>
+      <h3 id="accept-risk-title">Stop reminders for “{pendingReviewAcceptance.name}”?</h3>
+      <p class="confirm-copy">
+        This password will remain marked as weak. InvisPod will stop reminding you until the password changes.
+      </p>
+      <div class="button-row top-gap">
+        <button class="primary-button" type="button" on:click={confirmAcceptReviewRisk}>Accept current risk</button>
+        <button class="secondary-button" bind:this={reviewDialogCancelButton} type="button" on:click={closeAcceptReviewDialog}>Cancel</button>
+      </div>
+    </div>
+  </div>
 {/if}
 
 {#if pendingDeletePassword}

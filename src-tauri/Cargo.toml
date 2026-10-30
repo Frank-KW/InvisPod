@@ -1,8 +1,9 @@
 [package]
 name = "invispod"
-version = "0.1.2"
+version = "0.2.0"
 description = "InvisPod is a private, offline desktop password vault"
 authors = ["Frank Wong"]
+license = "Apache-2.0"
 edition = "2021"
 rust-version = "1.93"
 
@@ -22,6 +23,7 @@ zeroize = { version = "1.7", features = ["derive"] }
 base64 = "0.22"
 subtle = "2.6"
 tokio = { version = "1.49", features = ["macros", "rt", "sync", "time"] }
+tauri-plugin-opener = "=2.5.5"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

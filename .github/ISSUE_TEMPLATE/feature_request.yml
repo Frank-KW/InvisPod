@@ -1,0 +1,19 @@
+name: Feature request
+description: Suggest an improvement
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem are you trying to solve?
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you like InvisPod to do?
+    validations:
+      required: true
+  - type: markdown
+    attributes:
+      value: InvisPod is offline by design. Ideas that need network access or accounts will not be accepted.
