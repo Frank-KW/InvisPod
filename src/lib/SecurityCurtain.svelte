@@ -1,4 +1,6 @@
 <script lang="ts">
+  import BrandMark from "./BrandMark.svelte";
+
   export let message = "";
   export let saveError = "";
   export let busy = false;
@@ -8,7 +10,7 @@
 
 <div class="lock-screen security-curtain">
   <div class="lock-card">
-    <div class="brand-mark big">KV</div>
+    <BrandMark large />
     <h1 class="lock-title">InvisPod needs your attention</h1>
     <p class="lock-subtitle">
       {message} InvisPod did not discard your latest changes because the save or lock operation failed.

@@ -161,6 +161,7 @@ fn schedule_e2e_lifecycle_test() {
 
 pub fn run() {
     let app = tauri::Builder::default()
+        .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .setup(|app| {
             let directory = data_directory(app.handle())?;

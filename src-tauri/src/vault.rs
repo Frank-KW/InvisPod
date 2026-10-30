@@ -607,7 +607,7 @@ mod tests {
             .await
             .unwrap();
         let imported: Value = serde_json::from_str(&imported).unwrap();
-        assert_eq!(imported["version"], 3);
+        assert_eq!(imported["version"], crate::schema::CURRENT_PAYLOAD_VERSION);
         assert_eq!(imported["settings"]["autoLockMinutes"], 5);
         assert_eq!(imported["items"][0]["password"], " plaintext secret ");
         assert!(dir.join("vault.previous.json").exists());

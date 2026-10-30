@@ -1,4 +1,6 @@
 <script lang="ts">
+  import BrandMark from "./BrandMark.svelte";
+
   type BackupPreview = { groupCount: number; itemCount: number };
   type BackupKind = "encrypted" | "legacy-plaintext";
 
@@ -24,11 +26,17 @@
   export let onReviewRestore: () => void | Promise<void> = () => undefined;
   export let onConfirmRestore: () => void | Promise<void> = () => undefined;
   export let onCancelRestore: () => void = () => undefined;
+  export let externalLinkError = "";
+  export let onOpenPrivacy: () => void | Promise<void> = () => undefined;
+  export let onOpenSupport: () => void | Promise<void> = () => undefined;
 </script>
 
 <div class="lock-screen">
   <div class="lock-card">
-    <div class="brand-mark big">KV</div>
+    <div class="lock-brand">
+      <BrandMark large />
+      <span>Local. Private. Yours.</span>
+    </div>
     <h1 class="lock-title">InvisPod</h1>
     {#if loading}
       <p class="lock-subtitle">Loading vault…</p>
@@ -203,6 +211,17 @@
           {/if}
         </div>
       </details>
+    {/if}
+
+    <div class="lock-legal" aria-label="Privacy and support">
+      <button type="button" on:click={onOpenPrivacy}>Privacy</button>
+      <span aria-hidden="true"></span>
+      <button type="button" on:click={onOpenSupport}>Support</button>
+      <span aria-hidden="true"></span>
+      <span>No account · No cloud</span>
+    </div>
+    {#if externalLinkError}
+      <p class="lock-link-error" role="alert">{externalLinkError}</p>
     {/if}
   </div>
 </div>

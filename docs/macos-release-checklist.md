@@ -11,6 +11,10 @@ Use this checklist for the final public artifact. An unsigned local build is use
 
 ## Mac App Store credentials and build
 
+- [ ] GitHub Pages publishes the Privacy Policy and Support pages from `main` → `/docs`.
+- [ ] The public Privacy and Support URLs open in a private browser window and from InvisPod's locked and Settings screens.
+- [ ] App Store Connect's App Privacy response is published as **No data collected**, matching the submitted offline build.
+- [ ] App Store metadata, synthetic screenshots, age rating, support contact, pricing, and Review Notes are complete using `docs/app-store-submission.md`.
 - [ ] The explicit App ID `com.cambtic.invispod` exists under CambTIC team `7V3G5CLZS8`.
 - [ ] A matching Mac App Store Connect provisioning profile is available.
 - [ ] Apple Distribution (or Mac App Distribution) and Mac Installer Distribution identities are installed with private keys.

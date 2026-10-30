@@ -7,6 +7,8 @@
       {
         "label": "main",
         "title": "InvisPod E2E",
+        "titleBarStyle": "Overlay",
+        "hiddenTitle": true,
         "width": 900,
         "height": 600
       }

@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use serde::{Deserialize, Serialize};
 use zeroize::ZeroizeOnDrop;
 
-pub const CURRENT_PAYLOAD_VERSION: u32 = 3;
+pub const CURRENT_PAYLOAD_VERSION: u32 = 4;
 pub const MAX_PAYLOAD_BYTES: usize = 8 * 1024 * 1024;
 
 const MAX_GROUPS: usize = 10_000;
@@ -27,12 +27,27 @@ struct VaultGroup {
     created_at: String,
 }
 
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 enum ItemStatus {
     Ok,
     Watch,
     Alert,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct LegacyVaultItem {
+    id: String,
+    name: String,
+    username: String,
+    password: String,
+    category: String,
+    group_id: Option<String>,
+    created_at: String,
+    updated_at: String,
+    strength: u8,
+    status: ItemStatus,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -48,6 +63,8 @@ struct VaultItem {
     updated_at: String,
     strength: u8,
     status: ItemStatus,
+    password_revision: u32,
+    reviewed_password_revision: Option<u32>,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -80,7 +97,7 @@ struct LegacyBackupV1 {
     exported_at: String,
     settings: LegacyBackupSettingsV1,
     groups: Vec<VaultGroup>,
-    items: Vec<VaultItem>,
+    items: Vec<LegacyVaultItem>,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -90,7 +107,7 @@ struct LegacyPayload {
     #[serde(skip_serializing_if = "Option::is_none")]
     exported_at: Option<String>,
     groups: Vec<VaultGroup>,
-    items: Vec<VaultItem>,
+    items: Vec<LegacyVaultItem>,
     #[serde(skip_serializing_if = "Option::is_none")]
     settings: Option<AppSettings>,
 }
@@ -170,6 +187,12 @@ fn validate_contents(
         if item.strength > 100 {
             return Err("Vault payload contains an invalid password strength.".into());
         }
+        if item
+            .reviewed_password_revision
+            .is_some_and(|reviewed| reviewed > item.password_revision)
+        {
+            return Err("Vault payload contains an invalid reviewed password revision.".into());
+        }
         if let Some(group_id) = item.group_id.as_deref() {
             check_text(group_id, "item.groupId", MAX_ID_CHARS, false)?;
             if !group_ids.contains(group_id) {
@@ -199,6 +222,107 @@ fn validate_contents(
     Ok(())
 }
 
+fn validate_legacy_contents(
+    groups: &[VaultGroup],
+    items: &[LegacyVaultItem],
+    settings: Option<&AppSettings>,
+    exported_at: Option<&str>,
+) -> Result<(), String> {
+    if groups.len() > MAX_GROUPS || items.len() > MAX_ITEMS {
+        return Err("Vault payload contains too many records.".into());
+    }
+    if let Some(value) = exported_at {
+        check_text(value, "exportedAt", MAX_DATE_CHARS, false)?;
+    }
+
+    let mut group_ids = HashSet::with_capacity(groups.len());
+    for group in groups {
+        check_text(&group.id, "group.id", MAX_ID_CHARS, false)?;
+        check_text(&group.name, "group.name", MAX_NAME_CHARS, false)?;
+        check_text(
+            &group.description,
+            "group.description",
+            MAX_DESCRIPTION_CHARS,
+            true,
+        )?;
+        check_text(&group.created_at, "group.createdAt", MAX_DATE_CHARS, false)?;
+        if !group_ids.insert(group.id.as_str()) {
+            return Err("Vault payload contains a duplicate group ID.".into());
+        }
+    }
+
+    let mut item_ids = HashSet::with_capacity(items.len());
+    for item in items {
+        check_text(&item.id, "item.id", MAX_ID_CHARS, false)?;
+        check_text(&item.name, "item.name", MAX_NAME_CHARS, false)?;
+        check_text(&item.username, "item.username", MAX_USERNAME_CHARS, false)?;
+        check_secret(&item.password, "item.password", MAX_PASSWORD_CHARS)?;
+        check_text(&item.category, "item.category", MAX_CATEGORY_CHARS, false)?;
+        check_text(&item.created_at, "item.createdAt", MAX_DATE_CHARS, false)?;
+        check_text(&item.updated_at, "item.updatedAt", MAX_DATE_CHARS, false)?;
+        if item.strength > 100 {
+            return Err("Vault payload contains an invalid password strength.".into());
+        }
+        if let Some(group_id) = item.group_id.as_deref() {
+            check_text(group_id, "item.groupId", MAX_ID_CHARS, false)?;
+            if !group_ids.contains(group_id) {
+                return Err("Vault payload contains an item with an unknown group ID.".into());
+            }
+        }
+        if !item_ids.insert(item.id.as_str()) {
+            return Err("Vault payload contains a duplicate item ID.".into());
+        }
+    }
+
+    if let Some(settings) = settings {
+        if !(12..=64).contains(&settings.default_generator_length) {
+            return Err("Vault payload contains an invalid generator length.".into());
+        }
+        if settings.auto_lock_minutes > 120 {
+            return Err("Vault payload contains an invalid auto-lock interval.".into());
+        }
+        check_text(
+            &settings.backup_file_prefix,
+            "settings.backupFilePrefix",
+            MAX_BACKUP_PREFIX_CHARS,
+            false,
+        )?;
+    }
+    Ok(())
+}
+
+fn migrate_items(items: Vec<LegacyVaultItem>) -> Vec<VaultItem> {
+    items
+        .into_iter()
+        .map(|item| VaultItem {
+            id: item.id,
+            name: item.name,
+            username: item.username,
+            password: item.password,
+            category: item.category,
+            group_id: item.group_id,
+            created_at: item.created_at,
+            updated_at: item.updated_at,
+            strength: item.strength,
+            status: item.status,
+            password_revision: 1,
+            reviewed_password_revision: None,
+        })
+        .collect()
+}
+
+fn default_settings() -> AppSettings {
+    AppSettings {
+        default_generator_length: 18,
+        auto_copy_generated_passwords: false,
+        confirm_before_delete: true,
+        reveal_selected_passwords_by_default: false,
+        show_strength_feedback: true,
+        backup_file_prefix: "invispod-backup".into(),
+        auto_lock_minutes: LEGACY_DEFAULT_AUTO_LOCK_MINUTES,
+    }
+}
+
 pub fn validate_and_normalize_payload(json: &str) -> Result<ValidatedPayload, String> {
     if json.len() > MAX_PAYLOAD_BYTES {
         return Err("Vault payload is too large.".into());
@@ -212,10 +336,13 @@ pub fn validate_and_normalize_payload(json: &str) -> Result<ValidatedPayload, St
         .ok_or("Vault payload has no supported version.")?;
 
     match version {
-    2 => {
+    2 | 3 => {
       let payload: LegacyPayload = serde_json::from_value(value)
-        .map_err(|e| format!("Vault payload version 2 is invalid: {e}"))?;
-      validate_contents(
+        .map_err(|e| format!("Vault payload version {version} is invalid: {e}"))?;
+      if version == 3 && payload.settings.is_none() {
+        return Err("Vault payload version 3 is missing settings.".into());
+      }
+      validate_legacy_contents(
         &payload.groups,
         &payload.items,
         payload.settings.as_ref(),
@@ -223,8 +350,15 @@ pub fn validate_and_normalize_payload(json: &str) -> Result<ValidatedPayload, St
       )?;
       let group_count = payload.groups.len();
       let item_count = payload.items.len();
+      let migrated = CurrentPayload {
+        version: CURRENT_PAYLOAD_VERSION,
+        exported_at: payload.exported_at,
+        groups: payload.groups,
+        items: migrate_items(payload.items),
+        settings: payload.settings.unwrap_or_else(default_settings),
+      };
       Ok(ValidatedPayload {
-        json: serde_json::to_string(&payload).map_err(|e| e.to_string())?,
+        json: serde_json::to_string(&migrated).map_err(|e| e.to_string())?,
         group_count,
         item_count,
       })
@@ -247,7 +381,7 @@ pub fn validate_and_normalize_payload(json: &str) -> Result<ValidatedPayload, St
       })
     }
     _ => Err(format!(
-      "Unsupported vault payload version {version}. This version of InvisPod supports versions 2 and {CURRENT_PAYLOAD_VERSION}."
+      "Unsupported vault payload version {version}. This version of InvisPod supports versions 2, 3, and {CURRENT_PAYLOAD_VERSION}."
     )),
   }
 }
@@ -275,7 +409,7 @@ pub fn validate_and_migrate_legacy_backup(json: &str) -> Result<ValidatedPayload
         backup_file_prefix: backup.settings.backup_file_prefix,
         auto_lock_minutes: LEGACY_DEFAULT_AUTO_LOCK_MINUTES,
     };
-    validate_contents(
+    validate_legacy_contents(
         &backup.groups,
         &backup.items,
         Some(&settings),
@@ -288,7 +422,7 @@ pub fn validate_and_migrate_legacy_backup(json: &str) -> Result<ValidatedPayload
         version: CURRENT_PAYLOAD_VERSION,
         exported_at: Some(backup.exported_at),
         groups: backup.groups,
-        items: backup.items,
+        items: migrate_items(backup.items),
         settings,
     };
     Ok(ValidatedPayload {
@@ -304,32 +438,39 @@ mod tests {
 
     const GROUP: &str =
         r#"{"id":"g1","name":"Email","description":"","createdAt":"2026-09-12T00:00:00Z"}"#;
-    const ITEM: &str = r#"{"id":"i1","name":"Mail","username":"me@example.com","password":"  密码  ","category":"Email","groupId":"g1","createdAt":"2026-09-12T00:00:00Z","updatedAt":"2026-09-12T00:00:00Z","strength":77,"status":"ok"}"#;
+    const LEGACY_ITEM: &str = r#"{"id":"i1","name":"Mail","username":"me@example.com","password":"  密码  ","category":"Email","groupId":"g1","createdAt":"2026-09-12T00:00:00Z","updatedAt":"2026-09-12T00:00:00Z","strength":77,"status":"ok"}"#;
+    const ITEM: &str = r#"{"id":"i1","name":"Mail","username":"me@example.com","password":"  密码  ","category":"Email","groupId":"g1","createdAt":"2026-09-12T00:00:00Z","updatedAt":"2026-09-12T00:00:00Z","strength":77,"status":"ok","passwordRevision":1,"reviewedPasswordRevision":null}"#;
     const SETTINGS: &str = r#"{"defaultGeneratorLength":18,"autoCopyGeneratedPasswords":false,"confirmBeforeDelete":true,"revealSelectedPasswordsByDefault":false,"showStrengthFeedback":true,"backupFilePrefix":"keeper-backup","autoLockMinutes":5}"#;
 
     #[test]
     fn accepts_legacy_payloads_without_settings() {
-        let json = format!(r#"{{"version":2,"groups":[{GROUP}],"items":[{ITEM}]}}"#);
+        let json = format!(r#"{{"version":2,"groups":[{GROUP}],"items":[{LEGACY_ITEM}]}}"#);
         let result = validate_and_normalize_payload(&json).unwrap();
         assert_eq!(result.group_count, 1);
         assert_eq!(result.item_count, 1);
         assert!(result.json.contains(r#""password":"  密码  ""#));
+        assert!(result.json.contains(r#""passwordRevision":1"#));
+        assert!(result.json.contains(r#""reviewedPasswordRevision":null"#));
     }
 
     #[test]
     fn preserves_a_password_made_only_of_whitespace() {
-        let whitespace_item = ITEM.replace("  密码  ", "   ");
+        let whitespace_item = LEGACY_ITEM.replace("  密码  ", "   ");
         let json = format!(
             r#"{{"version":3,"groups":[{GROUP}],"items":[{whitespace_item}],"settings":{SETTINGS}}}"#
         );
         let result = validate_and_normalize_payload(&json).unwrap();
         assert!(result.json.contains(r#""password":"   ""#));
+        let parsed: serde_json::Value = serde_json::from_str(&result.json).unwrap();
+        assert_eq!(parsed["version"], CURRENT_PAYLOAD_VERSION);
+        assert_eq!(parsed["items"][0]["passwordRevision"], 1);
+        assert!(parsed["items"][0]["reviewedPasswordRevision"].is_null());
     }
 
     #[test]
     fn accepts_current_payloads_with_settings() {
         let json =
-            format!(r#"{{"version":3,"groups":[{GROUP}],"items":[{ITEM}],"settings":{SETTINGS}}}"#);
+            format!(r#"{{"version":4,"groups":[{GROUP}],"items":[{ITEM}],"settings":{SETTINGS}}}"#);
         assert!(validate_and_normalize_payload(&json).is_ok());
     }
 
@@ -340,7 +481,7 @@ mod tests {
             .unwrap_err()
             .contains("Unsupported"));
 
-        let json = format!(r#"{{"version":3,"groups":[],"items":[{ITEM}],"settings":{SETTINGS}}}"#);
+        let json = format!(r#"{{"version":4,"groups":[],"items":[{ITEM}],"settings":{SETTINGS}}}"#);
         assert!(validate_and_normalize_payload(&json)
             .unwrap_err()
             .contains("unknown group ID"));
@@ -349,7 +490,7 @@ mod tests {
     #[test]
     fn rejects_incomplete_records() {
         let json = format!(
-            r#"{{"version":3,"groups":[],"items":[{{"id":"i1","name":"Mail","password":"secret"}}],"settings":{SETTINGS}}}"#
+            r#"{{"version":4,"groups":[],"items":[{{"id":"i1","name":"Mail","password":"secret"}}],"settings":{SETTINGS}}}"#
         );
         assert!(validate_and_normalize_payload(&json).is_err());
     }
@@ -358,7 +499,7 @@ mod tests {
     fn migrates_legacy_plaintext_backup_to_current_encrypted_payload_shape() {
         let legacy_settings = r#"{"defaultGeneratorLength":18,"autoCopyGeneratedPasswords":false,"confirmBeforeDelete":true,"revealSelectedPasswordsByDefault":false,"showStrengthFeedback":true,"backupFilePrefix":"keeper-backup"}"#;
         let json = format!(
-            r#"{{"version":1,"exportedAt":"2026-09-12T14:15:55.700Z","settings":{legacy_settings},"groups":[{GROUP}],"items":[{ITEM}]}}"#
+            r#"{{"version":1,"exportedAt":"2026-09-12T14:15:55.700Z","settings":{legacy_settings},"groups":[{GROUP}],"items":[{LEGACY_ITEM}]}}"#
         );
 
         let result = validate_and_migrate_legacy_backup(&json).unwrap();
@@ -368,6 +509,22 @@ mod tests {
         assert_eq!(migrated["version"], CURRENT_PAYLOAD_VERSION);
         assert_eq!(migrated["settings"]["autoLockMinutes"], 5);
         assert_eq!(migrated["items"][0]["password"], "  密码  ");
+        assert_eq!(migrated["items"][0]["passwordRevision"], 1);
+        assert!(migrated["items"][0]["reviewedPasswordRevision"].is_null());
+    }
+
+    #[test]
+    fn rejects_invalid_review_revision_relationships() {
+        let invalid_item = ITEM.replace(
+            r#""reviewedPasswordRevision":null"#,
+            r#""reviewedPasswordRevision":2"#,
+        );
+        let json = format!(
+            r#"{{"version":4,"groups":[{GROUP}],"items":[{invalid_item}],"settings":{SETTINGS}}}"#
+        );
+        assert!(validate_and_normalize_payload(&json)
+            .unwrap_err()
+            .contains("reviewed password revision"));
     }
 
     #[test]

@@ -26,7 +26,7 @@ The tag workflow in `.github/workflows/release-github.yml` expects these reposit
 - `APPLE_DEVELOPER_ID_CERTIFICATE` and `APPLE_DEVELOPER_ID_CERTIFICATE_PASSWORD`
 - `APPLE_API_ISSUER`, `APPLE_API_KEY`, and `APPLE_API_PRIVATE_KEY`
 
-Push a tag such as `v0.1.2` only after the signed local release checklist passes. The workflow creates the universal DMG and attaches it to the GitHub release.
+Push a tag such as `v0.2.0` only after the signed local release checklist passes. The workflow creates the universal DMG and attaches it to the GitHub release.
 
 ## Mac App Store setup
 

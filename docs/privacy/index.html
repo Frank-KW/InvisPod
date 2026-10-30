@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en-GB">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content="Privacy Policy for InvisPod, operated by Cambridge Technology Innovation Centre." />
+    <title>Privacy Policy — InvisPod</title>
+    <link rel="stylesheet" href="../assets/public.css" />
+  </head>
+  <body>
+    <main class="site-shell">
+      <nav class="site-nav" aria-label="Main navigation">
+        <a class="brand" href="../"><span class="brand-mark" aria-hidden="true"></span>InvisPod</a>
+        <div class="nav-links"><a href="../support/">Support</a></div>
+      </nav>
+
+      <section class="hero">
+        <p class="eyebrow">Effective 16 September 2026</p>
+        <h1>Privacy,<br />without a cloud.</h1>
+        <p class="hero-copy">This policy explains what InvisPod handles on your Mac, what it does not collect, and how you remain in control.</p>
+      </section>
+
+      <div class="policy-layout">
+        <aside class="policy-index" aria-label="Policy contents">
+          <strong>On this page</strong>
+          <a href="#operator">Operator</a>
+          <a href="#summary">Summary</a>
+          <a href="#local-data">Local data</a>
+          <a href="#clipboard">Clipboard</a>
+          <a href="#backups">Backups</a>
+          <a href="#security">Security</a>
+          <a href="#retention">Retention and deletion</a>
+          <a href="#changes">Changes</a>
+          <a href="#contact">Contact</a>
+        </aside>
+
+        <article class="policy-card">
+          <section id="operator">
+            <p class="eyebrow">Who we are</p>
+            <h2>Operator</h2>
+            <p>InvisPod is operated by <strong>Cambridge Technology Innovation Centre</strong>. Questions about this policy can be sent to <a href="mailto:frank.wong@cambtic.com">frank.wong@cambtic.com</a>.</p>
+          </section>
+
+          <section id="summary">
+            <p class="eyebrow">The short version</p>
+            <h2>We do not collect your data</h2>
+            <div class="callout"><strong>No account, analytics, advertising, or tracking.</strong>InvisPod does not transmit your passwords, usernames, groups, settings, usage information, device identifiers, or diagnostics to Cambridge Technology Innovation Centre or to third parties.</div>
+            <p>InvisPod is designed to work offline. It does not require an account and does not operate a cloud synchronisation or remote storage service.</p>
+          </section>
+
+          <section id="local-data">
+            <p class="eyebrow">On-device processing</p>
+            <h2>Data handled locally</h2>
+            <p>Information you enter—including credential names, usernames, passwords, categories, groups, review status, and app settings—is processed on your Mac to provide the vault’s features.</p>
+            <p>The encrypted vault is stored in InvisPod’s application data area. The Mac App Store edition uses its own App Sandbox container. The direct-download edition uses a separate application data directory. The two editions do not automatically access or merge each other’s vaults.</p>
+          </section>
+
+          <section id="clipboard">
+            <p class="eyebrow">Temporary system access</p>
+            <h2>Clipboard</h2>
+            <p>When you choose Copy, InvisPod writes the selected password to the macOS clipboard. InvisPod schedules that copied value for clearing after a short expiry period. Before clearing, it checks that the clipboard still contains the same InvisPod-owned value so that it does not erase newer content copied by you or another app.</p>
+            <p>The clipboard is a macOS system service. Other software with clipboard access may be able to read clipboard content while it remains there.</p>
+          </section>
+
+          <section id="backups">
+            <p class="eyebrow">Files you control</p>
+            <h2>Imports and exports</h2>
+            <p>InvisPod reads an imported backup only after you select it. It creates an exported backup only after you request an export and choose or approve a destination.</p>
+            <p>Current <code>.kpbak</code> backups are encrypted. InvisPod can also migrate a supported legacy version-1 JSON backup. A legacy JSON backup can contain plaintext credentials; after confirming a successful import, you should securely remove the original plaintext file.</p>
+            <p>Files you export are outside InvisPod’s local vault and remain under your control. Your chosen storage provider, backup software, or file-sharing service may process those files under its own policy.</p>
+          </section>
+
+          <section id="security">
+            <p class="eyebrow">Protection</p>
+            <h2>Security measures</h2>
+            <p>InvisPod encrypts vault data and current backups using AES-256-GCM. The encryption key is derived from your master password using Argon2id with a random salt. The master password is not sent to us, and Cambridge Technology Innovation Centre cannot recover it.</p>
+            <p>No software can guarantee absolute security. Keep an encrypted backup in a safe location and use a strong, unique master password that you can remember.</p>
+          </section>
+
+          <section id="retention">
+            <p class="eyebrow">Your control</p>
+            <h2>Retention and deletion</h2>
+            <p>Local vault data remains on your Mac until you remove it. InvisPod has no server-side copy to retain or delete.</p>
+            <p>To remove all InvisPod data, quit the app, remove its local application-data folder as described on the <a href="../support/#delete-data">Support page</a>, and separately remove any backups you exported. Removing only the app may leave its local data or exported backups in place.</p>
+          </section>
+
+          <section id="changes">
+            <p class="eyebrow">Updates</p>
+            <h2>Policy changes</h2>
+            <p>If InvisPod’s data practices change, this policy and the App Store privacy disclosure will be updated before the changed practice is released. The effective date at the top identifies the current version.</p>
+          </section>
+
+          <section id="contact">
+            <p class="eyebrow">Questions</p>
+            <h2>Contact</h2>
+            <p>Cambridge Technology Innovation Centre<br /><a href="mailto:frank.wong@cambtic.com">frank.wong@cambtic.com</a></p>
+            <p>Never send your master password, credential passwords, or an unencrypted vault backup by email.</p>
+          </section>
+        </article>
+      </div>
+
+      <footer class="site-footer"><span>© 2026 Cambridge Technology Innovation Centre</span><a href="../support/">Support</a></footer>
+    </main>
+  </body>
+</html>

@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en-GB">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content="Support and local data deletion instructions for InvisPod." />
+    <title>Support — InvisPod</title>
+    <link rel="stylesheet" href="../assets/public.css" />
+  </head>
+  <body>
+    <main class="site-shell">
+      <nav class="site-nav" aria-label="Main navigation">
+        <a class="brand" href="../"><span class="brand-mark" aria-hidden="true"></span>InvisPod</a>
+        <div class="nav-links"><a href="../privacy/">Privacy</a></div>
+      </nav>
+
+      <section class="hero">
+        <p class="eyebrow">InvisPod support</p>
+        <h1>Help stays<br />human.</h1>
+        <p class="hero-copy">Get help with installation, encrypted backups, vault recovery, or removing local InvisPod data.</p>
+        <div class="hero-actions"><a class="button-link primary" href="mailto:frank.wong@cambtic.com">Email support</a><a class="button-link" href="../privacy/">Privacy Policy</a></div>
+      </section>
+
+      <div class="policy-layout">
+        <aside class="policy-index" aria-label="Support contents">
+          <strong>On this page</strong>
+          <a href="#contact">Contact</a>
+          <a href="#before-contacting">Before contacting us</a>
+          <a href="#master-password">Master-password recovery</a>
+          <a href="#backups">Backups</a>
+          <a href="#editions">App editions</a>
+          <a href="#delete-data">Delete local data</a>
+          <a href="#requirements">System requirements</a>
+        </aside>
+
+        <article class="policy-card">
+          <section id="contact">
+            <p class="eyebrow">Contact</p>
+            <h2>We’re here to help</h2>
+            <p>Email <a href="mailto:frank.wong@cambtic.com">frank.wong@cambtic.com</a>. Support is provided by Cambridge Technology Innovation Centre.</p>
+            <div class="callout"><strong>Keep secrets out of email.</strong>Never send your master password, saved credential passwords, encryption keys, or an unencrypted backup. Support does not need them.</div>
+          </section>
+
+          <section id="before-contacting">
+            <p class="eyebrow">Useful details</p>
+            <h2>Before contacting us</h2>
+            <p>Please include:</p>
+            <ul>
+              <li>Your InvisPod version and macOS version.</li>
+              <li>Whether you installed the Mac App Store or direct-download edition.</li>
+              <li>The exact error text, with passwords and personal information removed.</li>
+              <li>The steps immediately before the problem appeared.</li>
+            </ul>
+          </section>
+
+          <section id="master-password">
+            <p class="eyebrow">Important limitation</p>
+            <h2>Master-password recovery</h2>
+            <p>InvisPod does not know, store remotely, or transmit your master password. Cambridge Technology Innovation Centre cannot recover or reset it. If you lose it, an existing encrypted vault or backup cannot be decrypted by support.</p>
+          </section>
+
+          <section id="backups">
+            <p class="eyebrow">Recovery</p>
+            <h2>Encrypted backups</h2>
+            <p>Use Settings → Export backup to create an encrypted <code>.kpbak</code> file. Store at least one current backup somewhere separate from your Mac.</p>
+            <p>On the lock screen, expand Restore a backup, choose the backup, enter its master password, review the item and group counts, and confirm the restore. InvisPod retains the prior complete vault as a recoverable previous copy during replacement.</p>
+          </section>
+
+          <section id="editions">
+            <p class="eyebrow">Separate containers</p>
+            <h2>Mac App Store and direct editions</h2>
+            <p>The two editions can be installed together, but they intentionally keep separate vaults. Transfer data by exporting an encrypted backup from one edition and importing it into the other.</p>
+          </section>
+
+          <section id="delete-data">
+            <p class="eyebrow">Local deletion</p>
+            <h2>Delete all InvisPod data</h2>
+            <p>First confirm that you have any backup you intend to keep. Then quit InvisPod completely.</p>
+            <h3>Mac App Store edition</h3>
+            <p>In Finder, choose Go → Go to Folder and open:</p>
+            <p><code>~/Library/Containers/com.cambtic.invispod</code></p>
+            <p>Move that folder to the Trash.</p>
+            <h3>Direct-download edition</h3>
+            <p>In Finder, choose Go → Go to Folder and open:</p>
+            <p><code>~/Library/Application Support/com.frankwong.keeper</code></p>
+            <p>Move that folder to the Trash. Finally, separately delete any exported <code>.kpbak</code> or legacy JSON files you no longer want.</p>
+          </section>
+
+          <section id="requirements">
+            <p class="eyebrow">Compatibility</p>
+            <h2>System requirements</h2>
+            <p>InvisPod 0.2.0 supports macOS 14 Sonoma and later on Apple silicon and Intel Macs.</p>
+          </section>
+        </article>
+      </div>
+
+      <footer class="site-footer"><span>© 2026 Cambridge Technology Innovation Centre</span><a href="../privacy/">Privacy Policy</a></footer>
+    </main>
+  </body>
+</html>

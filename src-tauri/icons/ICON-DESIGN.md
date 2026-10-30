@@ -1,8 +1,10 @@
 # InvisPod app icon — Vanishing Pod
 
-InvisPod's public icon is **Vanishing Pod**: an original graphite capsule shell on white. One side protects a small pod-shaped core while the other dissolves into three rounded fragments, expressing privacy and invisibility without using an eye, padlock, shield, letterform, interlocking knot, or OpenAI's six-loop geometry.
+InvisPod's public icon is **Vanishing Pod**: an original graphite capsule shell on white. In its vertical orientation, the left shell protects a small pod-shaped core while its right edge dissolves into three rounded fragments, expressing privacy and invisibility without using an eye, padlock, shield, letterform, interlocking knot, or OpenAI's six-loop geometry.
 
 The design borrows only the restraint of strong modern AI branding: a single color, generous negative space, rounded geometry, and a silhouette that survives small sizes. Its structure and contour are original to InvisPod.
+
+The owner approved this production revision on 15 September 2026. It enlarges the mark by approximately 18% and uses the original concept's vertical orientation. It is the previous horizontal revision rotated exactly 90° clockwise. The larger silhouette improves recognition at Dock and Finder sizes while retaining white safety margins.
 
 ## Production sources
 

@@ -2,7 +2,7 @@ use serde_json::Value;
 use std::{fs, path::PathBuf};
 
 #[test]
-fn main_window_can_finish_the_guarded_close_flow() {
+fn main_window_has_required_custom_chrome_permissions() {
     let capability_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("capabilities")
         .join("default.json");
@@ -28,4 +28,34 @@ fn main_window_can_finish_the_guarded_close_flow() {
             .any(|permission| permission == "core:window:allow-destroy"),
         "the guarded close flow finishes with appWindow.destroy()"
     );
+    assert!(
+        permissions
+            .iter()
+            .any(|permission| permission == "core:window:allow-start-dragging"),
+        "the custom title bar delegates drag gestures to start_dragging()"
+    );
+
+    let opener = permissions
+        .iter()
+        .find(|permission| permission["identifier"] == "opener:allow-open-url")
+        .expect("external links must use an explicitly scoped opener permission");
+    let allowed_urls = opener["allow"]
+        .as_array()
+        .expect("the opener permission must list its allowed URLs");
+    let expected_urls = [
+        "https://frank-kw.github.io/InvisPod/privacy/",
+        "https://frank-kw.github.io/InvisPod/support/",
+        "mailto:frank.wong@cambtic.com",
+    ];
+    assert_eq!(
+        allowed_urls.len(),
+        expected_urls.len(),
+        "the opener permission must not grant broader URL access"
+    );
+    for expected in expected_urls {
+        assert!(
+            allowed_urls.iter().any(|entry| entry["url"] == expected),
+            "the opener scope must include {expected}"
+        );
+    }
 }
