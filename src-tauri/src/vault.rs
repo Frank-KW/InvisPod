@@ -590,6 +590,53 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn version_4_vault_gains_custom_fields_that_survive_backup_and_restore() {
+        let dir = test_directory("custom-fields-source");
+        let service = VaultService::new_with_kdf(dir.clone(), test_kdf()).unwrap();
+        let mut version_4: Value = serde_json::from_str(&payload("Mail", "secret", 11)).unwrap();
+        version_4["version"] = 4.into();
+        version_4["items"][0]["passwordRevision"] = 2.into();
+        version_4["items"][0]["reviewedPasswordRevision"] = 1.into();
+        service
+            .create(PASSWORD.into(), version_4.to_string())
+            .await
+            .unwrap();
+        service.lock().unwrap();
+
+        let unlocked = service.unlock(PASSWORD.into()).await.unwrap();
+        let mut current: Value = serde_json::from_str(&unlocked).unwrap();
+        assert_eq!(current["version"], crate::schema::CURRENT_PAYLOAD_VERSION);
+        assert_eq!(current["items"][0]["password"], "secret");
+        assert_eq!(current["items"][0]["passwordRevision"], 2);
+        assert_eq!(current["items"][0]["reviewedPasswordRevision"], 1);
+        assert_eq!(current["items"][0]["customFields"], serde_json::json!([]));
+
+        current["items"][0]["customFields"] =
+            serde_json::json!([{ "id": "f1", "label": "Phone", "value": "+44 7700 900000" }]);
+        service.save(current.to_string()).unwrap();
+        let backup = service.export(current.to_string()).unwrap();
+        service.lock().unwrap();
+        let reopened = service.unlock(PASSWORD.into()).await.unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(&reopened).unwrap()["items"][0]["customFields"][0]
+                ["value"],
+            "+44 7700 900000"
+        );
+
+        let clean_dir = test_directory("custom-fields-clean");
+        let clean = VaultService::new_with_kdf(clean_dir.clone(), test_kdf()).unwrap();
+        let restored = clean.restore(PASSWORD.into(), backup).await.unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(&restored).unwrap()["items"][0]["customFields"][0]
+                ["label"],
+            "Phone"
+        );
+
+        std::fs::remove_dir_all(dir).unwrap();
+        std::fs::remove_dir_all(clean_dir).unwrap();
+    }
+
+    #[tokio::test]
     async fn legacy_plaintext_import_encrypts_and_retains_the_previous_vault() {
         let dir = test_directory("legacy-plaintext-import");
         let service = VaultService::new_with_kdf(dir.clone(), test_kdf()).unwrap();

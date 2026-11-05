@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use serde::{Deserialize, Serialize};
 use zeroize::ZeroizeOnDrop;
 
-pub const CURRENT_PAYLOAD_VERSION: u32 = 4;
+pub const CURRENT_PAYLOAD_VERSION: u32 = 5;
 pub const MAX_PAYLOAD_BYTES: usize = 8 * 1024 * 1024;
 
 const MAX_GROUPS: usize = 10_000;
@@ -14,6 +14,8 @@ const MAX_DESCRIPTION_CHARS: usize = 4_096;
 const MAX_USERNAME_CHARS: usize = 2_048;
 const MAX_PASSWORD_CHARS: usize = 16_384;
 const MAX_CATEGORY_CHARS: usize = 512;
+const MAX_CUSTOM_FIELD_LABEL_CHARS: usize = 512;
+const MAX_CUSTOM_FIELD_VALUE_CHARS: usize = 4_096;
 const MAX_DATE_CHARS: usize = 64;
 const MAX_BACKUP_PREFIX_CHARS: usize = 128;
 const LEGACY_DEFAULT_AUTO_LOCK_MINUTES: u16 = 5;
@@ -52,6 +54,31 @@ struct LegacyVaultItem {
 
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct VaultItemV4 {
+    id: String,
+    name: String,
+    username: String,
+    password: String,
+    category: String,
+    group_id: Option<String>,
+    created_at: String,
+    updated_at: String,
+    strength: u8,
+    status: ItemStatus,
+    password_revision: u32,
+    reviewed_password_revision: Option<u32>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct CustomField {
+    id: String,
+    label: String,
+    value: String,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct VaultItem {
     id: String,
     name: String,
@@ -65,6 +92,7 @@ struct VaultItem {
     status: ItemStatus,
     password_revision: u32,
     reviewed_password_revision: Option<u32>,
+    custom_fields: Vec<CustomField>,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -120,6 +148,17 @@ struct CurrentPayload {
     exported_at: Option<String>,
     groups: Vec<VaultGroup>,
     items: Vec<VaultItem>,
+    settings: AppSettings,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct PayloadV4 {
+    version: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    exported_at: Option<String>,
+    groups: Vec<VaultGroup>,
+    items: Vec<VaultItemV4>,
     settings: AppSettings,
 }
 
@@ -197,6 +236,25 @@ fn validate_contents(
             check_text(group_id, "item.groupId", MAX_ID_CHARS, false)?;
             if !group_ids.contains(group_id) {
                 return Err("Vault payload contains an item with an unknown group ID.".into());
+            }
+        }
+        let mut custom_field_ids = HashSet::with_capacity(item.custom_fields.len());
+        for field in &item.custom_fields {
+            check_text(&field.id, "item.customFields.id", MAX_ID_CHARS, false)?;
+            check_text(
+                &field.label,
+                "item.customFields.label",
+                MAX_CUSTOM_FIELD_LABEL_CHARS,
+                false,
+            )?;
+            check_text(
+                &field.value,
+                "item.customFields.value",
+                MAX_CUSTOM_FIELD_VALUE_CHARS,
+                false,
+            )?;
+            if !custom_field_ids.insert(field.id.as_str()) {
+                return Err("Vault payload contains a duplicate custom field ID.".into());
             }
         }
         if !item_ids.insert(item.id.as_str()) {
@@ -307,6 +365,28 @@ fn migrate_items(items: Vec<LegacyVaultItem>) -> Vec<VaultItem> {
             status: item.status,
             password_revision: 1,
             reviewed_password_revision: None,
+            custom_fields: Vec::new(),
+        })
+        .collect()
+}
+
+fn migrate_v4_items(items: Vec<VaultItemV4>) -> Vec<VaultItem> {
+    items
+        .into_iter()
+        .map(|item| VaultItem {
+            id: item.id,
+            name: item.name,
+            username: item.username,
+            password: item.password,
+            category: item.category,
+            group_id: item.group_id,
+            created_at: item.created_at,
+            updated_at: item.updated_at,
+            strength: item.strength,
+            status: item.status,
+            password_revision: item.password_revision,
+            reviewed_password_revision: item.reviewed_password_revision,
+            custom_fields: Vec::new(),
         })
         .collect()
 }
@@ -363,6 +443,30 @@ pub fn validate_and_normalize_payload(json: &str) -> Result<ValidatedPayload, St
         item_count,
       })
     }
+    4 => {
+      let payload: PayloadV4 = serde_json::from_value(value)
+        .map_err(|e| format!("Vault payload version 4 is invalid: {e}"))?;
+      let migrated = CurrentPayload {
+        version: CURRENT_PAYLOAD_VERSION,
+        exported_at: payload.exported_at,
+        groups: payload.groups,
+        items: migrate_v4_items(payload.items),
+        settings: payload.settings,
+      };
+      validate_contents(
+        &migrated.groups,
+        &migrated.items,
+        Some(&migrated.settings),
+        migrated.exported_at.as_deref(),
+      )?;
+      let group_count = migrated.groups.len();
+      let item_count = migrated.items.len();
+      Ok(ValidatedPayload {
+        json: serde_json::to_string(&migrated).map_err(|e| e.to_string())?,
+        group_count,
+        item_count,
+      })
+    }
     version if version == u64::from(CURRENT_PAYLOAD_VERSION) => {
       let payload: CurrentPayload = serde_json::from_value(value)
         .map_err(|e| format!("Vault payload version {CURRENT_PAYLOAD_VERSION} is invalid: {e}"))?;
@@ -381,7 +485,7 @@ pub fn validate_and_normalize_payload(json: &str) -> Result<ValidatedPayload, St
       })
     }
     _ => Err(format!(
-      "Unsupported vault payload version {version}. This version of InvisPod supports versions 2, 3, and {CURRENT_PAYLOAD_VERSION}."
+      "Unsupported vault payload version {version}. This version of InvisPod supports versions 2, 3, 4, and {CURRENT_PAYLOAD_VERSION}."
     )),
   }
 }
@@ -439,7 +543,8 @@ mod tests {
     const GROUP: &str =
         r#"{"id":"g1","name":"Email","description":"","createdAt":"2026-09-12T00:00:00Z"}"#;
     const LEGACY_ITEM: &str = r#"{"id":"i1","name":"Mail","username":"me@example.com","password":"  密码  ","category":"Email","groupId":"g1","createdAt":"2026-09-12T00:00:00Z","updatedAt":"2026-09-12T00:00:00Z","strength":77,"status":"ok"}"#;
-    const ITEM: &str = r#"{"id":"i1","name":"Mail","username":"me@example.com","password":"  密码  ","category":"Email","groupId":"g1","createdAt":"2026-09-12T00:00:00Z","updatedAt":"2026-09-12T00:00:00Z","strength":77,"status":"ok","passwordRevision":1,"reviewedPasswordRevision":null}"#;
+    const ITEM_V4: &str = r#"{"id":"i1","name":"Mail","username":"me@example.com","password":"  密码  ","category":"Email","groupId":"g1","createdAt":"2026-09-12T00:00:00Z","updatedAt":"2026-09-12T00:00:00Z","strength":77,"status":"ok","passwordRevision":1,"reviewedPasswordRevision":null}"#;
+    const ITEM: &str = r#"{"id":"i1","name":"Mail","username":"me@example.com","password":"  密码  ","category":"Email","groupId":"g1","createdAt":"2026-09-12T00:00:00Z","updatedAt":"2026-09-12T00:00:00Z","strength":77,"status":"ok","passwordRevision":1,"reviewedPasswordRevision":null,"customFields":[{"id":"f1","label":"Phone","value":"+44 7700 900000"},{"id":"f2","label":"Phone","value":"+44 7700 900001"}]}"#;
     const SETTINGS: &str = r#"{"defaultGeneratorLength":18,"autoCopyGeneratedPasswords":false,"confirmBeforeDelete":true,"revealSelectedPasswordsByDefault":false,"showStrengthFeedback":true,"backupFilePrefix":"keeper-backup","autoLockMinutes":5}"#;
 
     #[test]
@@ -470,8 +575,74 @@ mod tests {
     #[test]
     fn accepts_current_payloads_with_settings() {
         let json =
-            format!(r#"{{"version":4,"groups":[{GROUP}],"items":[{ITEM}],"settings":{SETTINGS}}}"#);
-        assert!(validate_and_normalize_payload(&json).is_ok());
+            format!(r#"{{"version":5,"groups":[{GROUP}],"items":[{ITEM}],"settings":{SETTINGS}}}"#);
+        let result = validate_and_normalize_payload(&json).unwrap();
+        let parsed: serde_json::Value = serde_json::from_str(&result.json).unwrap();
+        assert_eq!(
+            parsed["items"][0]["customFields"][1]["value"],
+            "+44 7700 900001"
+        );
+    }
+
+    #[test]
+    fn migrates_version_4_items_and_keeps_their_review_state() {
+        let reviewed = ITEM_V4
+            .replace(r#""passwordRevision":1"#, r#""passwordRevision":3"#)
+            .replace(
+                r#""reviewedPasswordRevision":null"#,
+                r#""reviewedPasswordRevision":2"#,
+            );
+        let json = format!(
+            r#"{{"version":4,"groups":[{GROUP}],"items":[{reviewed}],"settings":{SETTINGS}}}"#
+        );
+        let result = validate_and_normalize_payload(&json).unwrap();
+        let parsed: serde_json::Value = serde_json::from_str(&result.json).unwrap();
+        assert_eq!(parsed["version"], CURRENT_PAYLOAD_VERSION);
+        assert_eq!(parsed["items"][0]["password"], "  密码  ");
+        assert_eq!(parsed["items"][0]["passwordRevision"], 3);
+        assert_eq!(parsed["items"][0]["reviewedPasswordRevision"], 2);
+        assert_eq!(parsed["items"][0]["customFields"], serde_json::json!([]));
+    }
+
+    #[test]
+    fn rejects_version_5_items_without_custom_fields() {
+        let json = format!(
+            r#"{{"version":5,"groups":[{GROUP}],"items":[{ITEM_V4}],"settings":{SETTINGS}}}"#
+        );
+        assert!(validate_and_normalize_payload(&json).is_err());
+    }
+
+    #[test]
+    fn rejects_invalid_custom_fields() {
+        let cases = [
+            (
+                ITEM.replace(r#""id":"f2""#, r#""id":"f1""#),
+                "duplicate custom field ID",
+            ),
+            (
+                ITEM.replace(r#""label":"Phone""#, r#""label":" ""#),
+                "item.customFields.label",
+            ),
+            (
+                ITEM.replace("+44 7700 900000", ""),
+                "item.customFields.value",
+            ),
+            (
+                ITEM.replace(
+                    "+44 7700 900000",
+                    &"x".repeat(MAX_CUSTOM_FIELD_VALUE_CHARS + 1),
+                ),
+                "item.customFields.value",
+            ),
+        ];
+        for (item, expected) in cases {
+            let json = format!(
+                r#"{{"version":5,"groups":[{GROUP}],"items":[{item}],"settings":{SETTINGS}}}"#
+            );
+            assert!(validate_and_normalize_payload(&json)
+                .unwrap_err()
+                .contains(expected));
+        }
     }
 
     #[test]
@@ -481,7 +652,7 @@ mod tests {
             .unwrap_err()
             .contains("Unsupported"));
 
-        let json = format!(r#"{{"version":4,"groups":[],"items":[{ITEM}],"settings":{SETTINGS}}}"#);
+        let json = format!(r#"{{"version":5,"groups":[],"items":[{ITEM}],"settings":{SETTINGS}}}"#);
         assert!(validate_and_normalize_payload(&json)
             .unwrap_err()
             .contains("unknown group ID"));
@@ -490,7 +661,7 @@ mod tests {
     #[test]
     fn rejects_incomplete_records() {
         let json = format!(
-            r#"{{"version":4,"groups":[],"items":[{{"id":"i1","name":"Mail","password":"secret"}}],"settings":{SETTINGS}}}"#
+            r#"{{"version":5,"groups":[],"items":[{{"id":"i1","name":"Mail","password":"secret"}}],"settings":{SETTINGS}}}"#
         );
         assert!(validate_and_normalize_payload(&json).is_err());
     }
@@ -511,6 +682,7 @@ mod tests {
         assert_eq!(migrated["items"][0]["password"], "  密码  ");
         assert_eq!(migrated["items"][0]["passwordRevision"], 1);
         assert!(migrated["items"][0]["reviewedPasswordRevision"].is_null());
+        assert_eq!(migrated["items"][0]["customFields"], serde_json::json!([]));
     }
 
     #[test]
@@ -520,7 +692,7 @@ mod tests {
             r#""reviewedPasswordRevision":2"#,
         );
         let json = format!(
-            r#"{{"version":4,"groups":[{GROUP}],"items":[{invalid_item}],"settings":{SETTINGS}}}"#
+            r#"{{"version":5,"groups":[{GROUP}],"items":[{invalid_item}],"settings":{SETTINGS}}}"#
         );
         assert!(validate_and_normalize_payload(&json)
             .unwrap_err()

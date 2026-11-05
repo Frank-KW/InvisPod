@@ -1292,6 +1292,65 @@ select.table-select {
   margin: 0;
 }
 
+.custom-fields-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.custom-fields-title {
+  color: var(--muted);
+  font-size: 0.78rem;
+  font-weight: 600;
+}
+
+.custom-field-rows {
+  display: grid;
+  gap: 8px;
+}
+
+.custom-field-row {
+  display: grid;
+  grid-template-columns: minmax(0, 0.7fr) minmax(0, 1.3fr) auto;
+  align-items: center;
+  gap: 8px;
+}
+
+.custom-fields-list {
+  display: grid;
+  margin: 0;
+  padding: 4px 16px;
+}
+
+.custom-fields-list-row {
+  display: grid;
+  grid-template-columns: minmax(90px, 0.35fr) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 14px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.custom-fields-list-row:last-child {
+  border-bottom: 0;
+}
+
+.custom-fields-list dt {
+  overflow-wrap: anywhere;
+  color: var(--muted);
+  font-size: 0.78rem;
+  font-weight: 600;
+}
+
+.custom-fields-list dd {
+  margin: 0;
+}
+
+.custom-field-value {
+  overflow-wrap: anywhere;
+}
+
 .primary-button,
 .secondary-button,
 .danger-button {

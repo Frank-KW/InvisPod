@@ -11,7 +11,16 @@
   import LockScreen from "./lib/LockScreen.svelte";
   import SecurityCurtain from "./lib/SecurityCurtain.svelte";
   import BrandMark from "./lib/BrandMark.svelte";
+  import CustomFieldsEditor from "./lib/CustomFieldsEditor.svelte";
+  import CustomFieldsList from "./lib/CustomFieldsList.svelte";
   import { detectBackupKind, type BackupKind } from "./lib/backupFormat";
+  import {
+    cloneCustomFields,
+    customFieldsMatch,
+    isValidCustomFields,
+    normalizeCustomFields,
+    type CustomField
+  } from "./lib/customFields";
   import { matchesReviewFilter, needsReview, sortReviewItems, type ReviewFilter } from "./lib/review";
   import { VaultSaveQueue, type SavePhase, type SaveState } from "./lib/vaultSaveQueue";
 
@@ -49,6 +58,7 @@
     status: Status;
     passwordRevision: number;
     reviewedPasswordRevision: number | null;
+    customFields: CustomField[];
   };
 
   type AppSettings = {
@@ -66,7 +76,7 @@
   const STORAGE_KEY_SIDEBAR = "keeper.sidebar.collapsed";
   // The pre-rebrand default; treat it as unset so it follows the current default.
   const LEGACY_BACKUP_FILE_PREFIX = "keeper-backup";
-  const VAULT_PAYLOAD_VERSION = 4;
+  const VAULT_PAYLOAD_VERSION = 5;
   const MAX_PASSWORD_REVISION = 0xffffffff;
   const MAX_BACKUP_FILE_BYTES = 16 * 1024 * 1024;
   const APP_VERSION = "0.2.0";
@@ -211,7 +221,8 @@
       (item.reviewedPasswordRevision === null ||
         (Number.isSafeInteger(item.reviewedPasswordRevision) &&
           item.reviewedPasswordRevision >= 0 &&
-          item.reviewedPasswordRevision <= item.passwordRevision))
+          item.reviewedPasswordRevision <= item.passwordRevision)) &&
+      isValidCustomFields(item.customFields)
     );
   };
 
@@ -306,6 +317,8 @@
   let entryCategory = "";
   let entryPassword = "";
   let entryGroupId = "";
+  let entryCustomFields: CustomField[] = [];
+  let expandedItemId = "";
 
   let generatorLength = initialSettings.defaultGeneratorLength;
   let generatorMode: GeneratorMode = "with-symbols";
@@ -372,6 +385,7 @@
     entryCategory = "";
     entryPassword = "";
     entryGroupId = "";
+    entryCustomFields = [];
   };
 
   const beginCreatePassword = () => {
@@ -386,6 +400,7 @@
     entryCategory = item.category;
     entryPassword = item.password;
     entryGroupId = item.groupId ?? "";
+    entryCustomFields = cloneCustomFields(item.customFields);
   };
 
   const beginEditPassword = (item: VaultItem) => {
@@ -415,6 +430,7 @@
 
   const setSection = (next: Section) => {
     section = next;
+    expandedItemId = "";
     revealPassword = settings.revealSelectedPasswordsByDefault;
     reviewRevealPassword = false;
     reviewFeedback = "";
@@ -487,6 +503,10 @@
     void closeAcceptReviewDialog();
   };
 
+  const toggleItemDetails = (itemId: string) => {
+    expandedItemId = expandedItemId === itemId ? "" : itemId;
+  };
+
   const toggleSidebar = () => {
     sidebarCollapsed = !sidebarCollapsed;
   };
@@ -525,6 +545,8 @@
 
     if (!name || !username || !password) return;
 
+    const customFields = normalizeCustomFields(entryCustomFields);
+
     const now = new Date().toISOString();
     const strength = strengthFromPassword(password);
     const status = statusFromStrength(strength);
@@ -547,7 +569,8 @@
           strength,
           status,
           passwordRevision: passwordChanged ? (wrappedRevision ? 1 : item.passwordRevision + 1) : item.passwordRevision,
-          reviewedPasswordRevision: wrappedRevision ? null : item.reviewedPasswordRevision
+          reviewedPasswordRevision: wrappedRevision ? null : item.reviewedPasswordRevision,
+          customFields
         };
         return savedItem;
       });
@@ -565,7 +588,8 @@
         strength,
         status,
         passwordRevision: 1,
-        reviewedPasswordRevision: null
+        reviewedPasswordRevision: null,
+        customFields
       };
 
       items = [nextItem, ...items];
@@ -987,6 +1011,7 @@
     resetEphemeralVaultUiState();
     groups = [];
     items = [];
+    expandedItemId = "";
     savePhase = "saved";
     saveError = "";
     lockBlockedMessage = "";
@@ -1433,7 +1458,8 @@
       item.name.toLowerCase().includes(term) ||
       item.username.toLowerCase().includes(term) ||
       item.category.toLowerCase().includes(term) ||
-      groupName.includes(term)
+      groupName.includes(term) ||
+      customFieldsMatch(item.customFields, term)
     );
   });
 
@@ -1474,7 +1500,8 @@
       item.name.toLowerCase().includes(term) ||
       item.username.toLowerCase().includes(term) ||
       item.category.toLowerCase().includes(term) ||
-      groupName.includes(term)
+      groupName.includes(term) ||
+      customFieldsMatch(item.customFields, term)
     );
   });
   $: if (section === "review" && reviewVisibleItems.length && !reviewVisibleItems.some((item) => item.id === reviewItemId)) {
@@ -1751,6 +1778,8 @@
               </div>
             {/if}
 
+            <CustomFieldsEditor bind:fields={entryCustomFields} />
+
             <div class="button-row top-gap">
               <button class="primary-button" type="button" on:click={savePassword}>
                 {editorItemId ? "Save changes" : "Add password"}
@@ -1950,6 +1979,8 @@
                         <button class="secondary-button" type="button" on:click={useGeneratedPassword}>Use generated</button>
                       </div>
                       <div class="generated-box review-generated"><code>{generatedPassword}</code></div>
+                      <CustomFieldsEditor bind:fields={entryCustomFields} />
+
                       <div class="button-row top-gap">
                         <button class="primary-button" type="button" on:click={savePassword}>Save improvement</button>
                         <button class="secondary-button" type="button" on:click={closeReviewEditor}>Cancel</button>
@@ -1969,6 +2000,17 @@
                           </span>
                         </dd>
                       </div>
+                      {#each currentReviewItem.customFields as field (field.id)}
+                        <div>
+                          <dt>{field.label}</dt>
+                          <dd class="review-password-value">
+                            <span class="custom-field-value">{field.value}</span>
+                            <span class="button-row compact">
+                              <button class="secondary-button small" type="button" aria-label={`Copy ${field.label}`} on:click={() => copyText(field.value, "copy")}>Copy</button>
+                            </span>
+                          </dd>
+                        </div>
+                      {/each}
                       <div><dt>Category</dt><dd>{currentReviewItem.category}</dd></div>
                       <div><dt>Group</dt><dd>{getGroup(currentReviewItem.groupId)?.name ?? "Ungrouped"}</dd></div>
                       <div><dt>Updated</dt><dd>{formatDate(currentReviewItem.updatedAt)}</dd></div>
@@ -2082,11 +2124,21 @@
                         <td>
                           <div class="table-actions">
                             <button class="secondary-button small" type="button" on:click={() => beginInlineEditPassword(item)}>Edit</button>
+                            {#if item.customFields.length > 0}
+                              <button class="secondary-button small" type="button" aria-expanded={expandedItemId === item.id} on:click={() => toggleItemDetails(item.id)}>Fields ({item.customFields.length})</button>
+                            {/if}
                             <button class="secondary-button small" type="button" on:click={() => copyText(item.password, "copy")}>Copy</button>
                             <button class="danger-button small" type="button" on:click={() => requestDeletePassword(item.id)}>Delete</button>
                           </div>
                         </td>
                       </tr>
+                      {#if expandedItemId === item.id && editorItemId !== item.id && item.customFields.length > 0}
+                        <tr class="inline-edit-row">
+                          <td class="inline-edit-cell" colspan="7">
+                            <CustomFieldsList fields={item.customFields} onCopy={(value) => copyText(value, "copy")} />
+                          </td>
+                        </tr>
+                      {/if}
                       {#if editorItemId === item.id}
                         <tr class="inline-edit-row">
                           <td class="inline-edit-cell" colspan="7">
@@ -2132,6 +2184,8 @@
                                   <span>{editorStrength}% strength score for this password.</span>
                                 </div>
                               {/if}
+
+                              <CustomFieldsEditor bind:fields={entryCustomFields} />
 
                               <div class="button-row top-gap">
                                 <button class="primary-button" type="button" on:click={savePassword}>Save changes</button>
@@ -2184,11 +2238,17 @@
                               </select>
                               <div class="table-actions">
                                 <button class="secondary-button small" type="button" on:click={() => beginInlineEditPassword(item)}>Edit</button>
+                                {#if item.customFields.length > 0}
+                                  <button class="secondary-button small" type="button" aria-expanded={expandedItemId === item.id} on:click={() => toggleItemDetails(item.id)}>Fields ({item.customFields.length})</button>
+                                {/if}
                                 <button class="secondary-button small" type="button" on:click={() => copyText(item.password, "copy")}>Copy</button>
                                 <button class="danger-button small" type="button" on:click={() => requestDeletePassword(item.id)}>Delete</button>
                               </div>
                             </div>
                           </div>
+                          {#if expandedItemId === item.id && editorItemId !== item.id && item.customFields.length > 0}
+                            <CustomFieldsList fields={item.customFields} onCopy={(value) => copyText(value, "copy")} />
+                          {/if}
                           {#if editorItemId === item.id}
                             <div class="inline-edit-panel inline-edit-panel-grouped">
                               <div class="panel-header compact">
@@ -2233,6 +2293,8 @@
                                 </div>
                               {/if}
 
+                              <CustomFieldsEditor bind:fields={entryCustomFields} />
+
                               <div class="button-row top-gap">
                                 <button class="primary-button" type="button" on:click={savePassword}>Save changes</button>
                                 <button class="secondary-button" type="button" on:click={resetEditor}>Cancel</button>
@@ -2275,11 +2337,17 @@
                             </select>
                             <div class="table-actions">
                               <button class="secondary-button small" type="button" on:click={() => beginInlineEditPassword(item)}>Edit</button>
+                              {#if item.customFields.length > 0}
+                                <button class="secondary-button small" type="button" aria-expanded={expandedItemId === item.id} on:click={() => toggleItemDetails(item.id)}>Fields ({item.customFields.length})</button>
+                              {/if}
                               <button class="secondary-button small" type="button" on:click={() => copyText(item.password, "copy")}>Copy</button>
                               <button class="danger-button small" type="button" on:click={() => requestDeletePassword(item.id)}>Delete</button>
                             </div>
                           </div>
                         </div>
+                        {#if expandedItemId === item.id && editorItemId !== item.id && item.customFields.length > 0}
+                          <CustomFieldsList fields={item.customFields} onCopy={(value) => copyText(value, "copy")} />
+                        {/if}
                         {#if editorItemId === item.id}
                           <div class="inline-edit-panel inline-edit-panel-grouped">
                             <div class="panel-header compact">
@@ -2323,6 +2391,8 @@
                                 <span>{editorStrength}% strength score for this password.</span>
                               </div>
                             {/if}
+
+                            <CustomFieldsEditor bind:fields={entryCustomFields} />
 
                             <div class="button-row top-gap">
                               <button class="primary-button" type="button" on:click={savePassword}>Save changes</button>
