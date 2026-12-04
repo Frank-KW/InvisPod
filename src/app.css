@@ -594,7 +594,6 @@ button:disabled {
 }
 
 .workspace-header h1,
-.management-heading h2,
 .groups-heading h2 {
   margin: 5px 0 8px;
   color: var(--ink);
@@ -605,13 +604,11 @@ button:disabled {
 }
 
 .workspace-header h1,
-.management-heading h2,
 .groups-heading h2 {
   font-size: clamp(2.2rem, 3.2vw, 3.7rem);
 }
 
 .header-copy,
-.management-heading > p:last-child,
 .groups-heading > p:last-child {
   max-width: 650px;
   margin: 0;
@@ -1152,7 +1149,18 @@ button:disabled {
   line-height: 1;
 }
 
-.management-topbar,
+.passwords-layout {
+  gap: 12px;
+  padding-top: 20px;
+}
+
+.passwords-heading {
+  margin: 0;
+  font-size: 1.375rem;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+}
+
 .groups-topbar {
   display: flex;
   align-items: flex-end;
@@ -1162,7 +1170,6 @@ button:disabled {
   padding: 8px 4px 4px;
 }
 
-.management-heading,
 .groups-heading {
   display: grid;
   gap: 1px;
@@ -1214,11 +1221,6 @@ button:disabled {
   font-size: 1.22rem;
   font-weight: 650;
   letter-spacing: -0.02em;
-}
-
-.controls-panel {
-  padding: 20px 22px;
-  background: rgba(255, 255, 255, 0.7);
 }
 
 .field-stack {
@@ -1279,17 +1281,66 @@ select.table-select {
   background-size: 5px 5px, 5px 5px;
 }
 
-.form-grid,
-.filters-grid {
+.form-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 14px;
   margin-bottom: 14px;
 }
 
-.controls-panel .filters-grid {
-  grid-template-columns: minmax(0, 1.4fr) repeat(2, minmax(170px, 0.7fr));
-  margin: 0;
+.password-filters {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  container-type: inline-size;
+}
+
+.password-options {
+  display: flex;
+  gap: 12px;
+}
+
+.password-options label {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+
+.password-options select {
+  min-width: 0;
+  min-height: 28px;
+  padding: 2px 4px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background-color: var(--paper);
+  color: var(--ink);
+}
+
+.password-options select:focus-visible {
+  border-color: var(--ink);
+  outline: 3px solid rgba(215, 255, 87, 0.82);
+  outline-offset: 2px;
+}
+
+.password-filters > .input {
+  min-height: 38px;
+  padding: 8px 12px;
+  border-radius: 10px;
+}
+
+.password-filters > .input::placeholder {
+  color: var(--muted);
+}
+
+@container (max-width: 25rem) {
+  .password-options label {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 2px;
+  }
 }
 
 .custom-fields-editor {
@@ -2525,12 +2576,10 @@ select.table-select {
     grid-template-columns: 1fr;
   }
 
-  .controls-panel .filters-grid,
   .group-create-form {
     grid-template-columns: 1fr;
   }
 
-  .management-topbar,
   .groups-topbar,
   .review-topbar {
     align-items: flex-start;
@@ -2683,14 +2732,12 @@ select.table-select {
   }
 
   .main-layout,
-  .passwords-layout,
   .review-layout,
   .groups-layout {
     padding-top: 22px;
   }
 
   .workspace-header,
-  .management-topbar,
   .groups-topbar,
   .review-topbar,
   .button-row,
@@ -2705,7 +2752,6 @@ select.table-select {
   }
 
   .form-grid,
-  .filters-grid,
   .settings-meta,
   .review-controls,
   .review-generator {
@@ -2887,7 +2933,6 @@ select.table-select {
   }
 
   .panel,
-  .controls-panel,
   .review-queue,
   .review-detail,
   .review-complete {

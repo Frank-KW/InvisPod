@@ -326,6 +326,7 @@
   let generatorFeedback = "";
   let copyFeedback = "";
   let backupFeedback = "";
+  let exportBusy = false;
 
   let newGroupName = "";
   let newGroupDescription = "";
@@ -1297,25 +1298,27 @@
   };
 
   const exportBackup = async () => {
-    if (vaultStatus !== "unlocked") return;
+    if (vaultStatus !== "unlocked" || exportBusy) return;
+    exportBusy = true;
+    backupFeedback = "";
     try {
       await flushPendingSave();
-      const payload = serializeVaultPayload(new Date().toISOString());
-      const encrypted = await invoke<string>("export_backup", { payload });
-      const blob = new Blob([encrypted], { type: "application/octet-stream" });
-      const link = document.createElement("a");
-      const stamp = new Date().toISOString().slice(0, 10);
-      const safePrefix = settings.backupFilePrefix.trim() || "invispod-backup";
-      const objectUrl = URL.createObjectURL(blob);
-
-      link.href = objectUrl;
-      link.download = `${safePrefix}-${stamp}.kpbak`;
-      link.click();
-      URL.revokeObjectURL(objectUrl);
-
-      setFeedback("backup", "Encrypted backup exported (.kpbak).");
+      const exportedAt = new Date().toISOString();
+      const prefix = settings.backupFilePrefix.replace(/[/:]/g, "-").replaceAll("\0", "").trim()
+        || initialSettings.backupFilePrefix;
+      const saved = await invoke<boolean>("export_backup", {
+        payload: serializeVaultPayload(exportedAt),
+        filename: `${prefix}-${exportedAt.slice(0, 10)}.kpbak`
+      });
+      if (saved && vaultStatus === "unlocked") {
+        setFeedback("backup", "Encrypted backup exported (.kpbak).");
+      }
     } catch (error) {
-      setFeedback("backup", typeof error === "string" ? error : "Backup export failed.");
+      if (vaultStatus === "unlocked") {
+        setFeedback("backup", typeof error === "string" ? error : "Backup export failed.");
+      }
+    } finally {
+      exportBusy = false;
     }
   };
 
@@ -2038,27 +2041,13 @@
       </div>
     {:else if section === "passwords"}
       <div class="passwords-layout">
-        <section class="management-topbar">
-          <div class="management-heading">
-            <p class="eyebrow">Your private index</p>
-            <h2>Passwords</h2>
-            <p>Find, sort, and update every credential in one place.</p>
-          </div>
-          <div class="management-pills">
-            <span>{sortedItems.length} visible</span>
-            <span>{activeGroupCount} active groups</span>
-          </div>
-        </section>
+        <h2 class="passwords-heading">Passwords</h2>
 
-        <section class="panel controls-panel">
-          <div class="filters-grid">
-            <label class="field-stack">
-              <span>Search</span>
-              <input class="input" bind:value={managementSearch} placeholder="Filter passwords across the vault" />
-            </label>
-            <label class="field-stack">
+        <div class="password-filters">
+          <div class="password-options">
+            <label>
               <span>Sort by</span>
-              <select class="input" bind:value={sortKey}>
+              <select bind:value={sortKey}>
                 <option value="created-desc">Newest first</option>
                 <option value="created-asc">Oldest first</option>
                 <option value="updated-desc">Recently updated</option>
@@ -2067,15 +2056,16 @@
                 <option value="category-asc">Category A-Z</option>
               </select>
             </label>
-            <label class="field-stack">
+            <label>
               <span>Display</span>
-              <select class="input" bind:value={groupMode}>
+              <select bind:value={groupMode}>
                 <option value="flat">Flat list</option>
                 <option value="grouped">Grouped by group</option>
               </select>
             </label>
           </div>
-        </section>
+          <input class="input" aria-label="Search passwords" bind:value={managementSearch} placeholder="Search passwords" />
+        </div>
 
         <section class="grid passwords-grid">
           <article class="panel wide-panel password-list-panel">
@@ -2531,12 +2521,14 @@
               </label>
 
               <div class="button-row top-gap">
-                <button class="primary-button" type="button" on:click={exportBackup}>Export backup</button>
+                <button class="primary-button" type="button" on:click={exportBackup} disabled={exportBusy}>Export backup</button>
               </div>
 
-              {#if backupFeedback}
-                <p class="feedback-line">{backupFeedback}</p>
-              {/if}
+              <div role="status">
+                {#if backupFeedback}
+                  <p class="feedback-line">{backupFeedback}</p>
+                {/if}
+              </div>
             </article>
 
             <article class="panel">

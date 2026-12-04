@@ -1,5 +1,7 @@
 mod crypto;
 mod lifecycle;
+#[cfg(target_os = "macos")]
+mod macos_backup;
 mod operations;
 mod schema;
 mod storage;
@@ -102,9 +104,16 @@ async fn restore_legacy_backup(
         .await
 }
 
+#[cfg(target_os = "macos")]
 #[tauri::command]
-fn export_backup(service: State<'_, VaultService>, payload: String) -> Result<String, String> {
-    service.export(payload)
+async fn export_backup(
+    window: tauri::WebviewWindow,
+    service: State<'_, VaultService>,
+    payload: String,
+    filename: String,
+) -> Result<bool, String> {
+    let encrypted = service.export(payload)?;
+    macos_backup::save(window, filename, encrypted).await
 }
 
 #[tauri::command]
@@ -185,6 +194,7 @@ pub fn run() {
             inspect_legacy_backup,
             restore_backup,
             restore_legacy_backup,
+            #[cfg(target_os = "macos")]
             export_backup,
             change_master_password,
         ])
